@@ -83,3 +83,52 @@ class Countdown:
         if self.remaining > 0:
             self.signaled = False
         return Snapshot(self.state, self.remaining, self.duration, snap.expired)
+
+
+class Stopwatch:
+    """Elapsed time with the same state/snapshot contract as Countdown."""
+    overtime = 300
+    signaled = False
+
+    def __init__(self, clock=monotonic):
+        self.clock = clock
+        self.stop()
+
+    def stop(self):
+        self.state = "idle"
+        self.elapsed = 0.0
+        self.started_at = None
+
+    def snapshot(self):
+        return Snapshot(self.state, self.elapsed, 0.0)
+
+    def start(self, seconds=0):
+        self.elapsed = max(0.0, float(seconds))
+        self.started_at = self.clock() - self.elapsed
+        self.state = "running"
+        return self.snapshot()
+
+    def tick(self):
+        if self.state == "running":
+            self.elapsed = self.clock() - self.started_at
+        return self.snapshot()
+
+    def pause(self):
+        self.tick()
+        if self.state == "running":
+            self.state = "paused"
+        return self.snapshot()
+
+    def resume(self):
+        if self.state == "paused":
+            self.started_at = self.clock() - self.elapsed
+            self.state = "running"
+        return self.snapshot()
+
+    def adjust(self, seconds):
+        self.tick()
+        if self.state != "idle":
+            self.elapsed = max(0.0, self.elapsed + seconds)
+            if self.state == "running":
+                self.started_at = self.clock() - self.elapsed
+        return self.snapshot()
