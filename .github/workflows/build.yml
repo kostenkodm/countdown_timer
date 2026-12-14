@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -27,4 +31,5 @@ jobs:
           path: |
             dist/TransparentTimer.exe
             dist/TransparentTimerSetup.exe
+            dist/sha256sum.txt
           if-no-files-found: error
