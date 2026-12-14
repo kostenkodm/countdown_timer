@@ -2,13 +2,26 @@
 #define AppVersion "0.0.0"
 #endif
 
+#ifndef AppIdentity
+#define AppIdentity "TransparentTimerPreview"
+#endif
+#ifndef AppDirectory
+#define AppDirectory "{localappdata}\Programs\TransparentTimerPreview"
+#endif
+#ifndef AppPrivileges
+#define AppPrivileges "lowest"
+#endif
+#ifndef AppTitle
+#define AppTitle "TransparentTimer Preview"
+#endif
+
 [Setup]
-AppId=TransparentTimer
-AppName=TransparentTimer
+AppId={#AppIdentity}
+AppName={#AppTitle}
 AppVersion={#AppVersion}
-DefaultDirName={localappdata}\Programs\TransparentTimer
-DefaultGroupName=TransparentTimer
-PrivilegesRequired=lowest
+DefaultDirName={#AppDirectory}
+DefaultGroupName={#AppTitle}
+PrivilegesRequired={#AppPrivileges}
 OutputDir=dist
 OutputBaseFilename=TransparentTimerSetup
 SetupIconFile=clock.ico
