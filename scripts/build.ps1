@@ -88,7 +88,8 @@ $Version = (Get-Content version.json -Raw | ConvertFrom-Json).version
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected version.json with x.y.z' }
 
 $Data = @('--add-data','version.json;.','--add-data','clock.ico;.')
-if (Test-Path 'alarm.wav') { $Data += @('--add-data','alarm.wav;.') }
+if (!(Test-Path 'sounds\alarm.wav')) { throw 'Original alarm sound missing' }
+$Data += @('--add-data','sounds/alarm.wav;.')
 & $Python -m PyInstaller --clean --noconfirm --onefile --windowed --name TransparentTimer --icon=clock.ico @Data timer.py
 if ($LASTEXITCODE) { throw 'PyInstaller failed' }
 Compress-Archive -Path 'dist\TransparentTimer.exe' -DestinationPath 'dist\timer_portable.zip' -Force
