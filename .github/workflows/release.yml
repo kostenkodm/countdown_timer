@@ -1,0 +1,46 @@
+name: Publish release
+on:
+  push:
+    tags:
+      - 'v*'
+      - '[0-9]*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      INSTALLER_APP_ID: ${{ vars.INSTALLER_APP_ID }}
+      INSTALLER_APP_DIR: ${{ vars.INSTALLER_APP_DIR }}
+      INSTALLER_PRIVILEGES: ${{ vars.INSTALLER_PRIVILEGES }}
+      INSTALLER_COMPATIBILITY_CONFIRMED: ${{ vars.INSTALLER_COMPATIBILITY_CONFIRMED }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify version and production installer configuration
+        shell: pwsh
+        run: |
+          if ($env:INSTALLER_COMPATIBILITY_CONFIRMED -ne 'true') { throw 'Installer compatibility not confirmed' }
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw 'Release tag must point to main history' }
+          $Version = (Get-Content version.json -Raw | ConvertFrom-Json).version
+          $TagVersion = $env:GITHUB_REF_NAME -replace '^v',''
+          if ($TagVersion -ne $Version) { throw 'Tag does not match version.json' }
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Test and build production installer
+        shell: pwsh
+        run: ./scripts/build.ps1 -Installer -Release
+      - name: Create release
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/TransparentTimer.exe -DestinationPath dist/timer_portable.zip
+          gh release create "$env:GITHUB_REF_NAME" dist/TransparentTimerSetup.exe dist/timer_portable.zip dist/sha256sum.txt --verify-tag --generate-notes
+          if ($LASTEXITCODE) { throw 'Release publication failed' }
