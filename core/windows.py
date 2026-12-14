@@ -23,7 +23,8 @@ def hwnd(window):
 
 
 def move(window, x, y):
-    if AVAILABLE and window.winfo_ismapped():
+    if AVAILABLE:
+        window.update_idletasks()
         if user32.SetWindowPos(hwnd(window), None, int(x), int(y), 0, 0, 0x0015):
             return
     window.geometry(f"+{int(x)}+{int(y)}")
@@ -42,3 +43,40 @@ def click_through(window, enabled):
         raise ctypes.WinError(ctypes.get_last_error())
     user32.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0027)
     return True
+
+
+def monitors():
+    """List work-area rectangles in virtual desktop coordinates."""
+    if not AVAILABLE:
+        return []
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+    result = []
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR,
+                                      wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+    user32.GetMonitorInfoW.argtypes = (wintypes.HMONITOR, ctypes.POINTER(MonitorInfo))
+    user32.GetMonitorInfoW.restype = wintypes.BOOL
+    user32.EnumDisplayMonitors.argtypes = (wintypes.HDC, ctypes.POINTER(wintypes.RECT), callback_type, wintypes.LPARAM)
+    user32.EnumDisplayMonitors.restype = wintypes.BOOL
+    @callback_type
+    def callback(monitor, dc, rect, data):
+        info = MonitorInfo()
+        info.cbSize = ctypes.sizeof(info)
+        if user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            work = info.rcWork
+            result.append((work.left, work.top, work.right, work.bottom, bool(info.dwFlags & 1)))
+        return True
+    user32.EnumDisplayMonitors(None, None, callback, 0)
+    return sorted(result, key=lambda m: (not m[4], m[0], m[1]))
+
+
+def fit_position(x, y, width, height, areas):
+    """Keep at least part of the overlay visible; recover after disconnecting a screen."""
+    if not areas:
+        return x, y
+    for left, top, right, bottom, _ in areas:
+        if min(x + width, right) - max(x, left) >= min(20, width) and min(y + height, bottom) - max(y, top) >= min(8, height):
+            return x, y
+    left, top, right, bottom, _ = areas[0]
+    return left + max(0, (right - left - width) // 2), top + max(0, (bottom - top - height) // 2)
