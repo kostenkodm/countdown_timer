@@ -4,52 +4,65 @@ import logging
 import tkinter as tk
 from tkinter import simpledialog, messagebox
 import tempfile
+import re
+from core import hotkeys
 
 logger = logging.getLogger('TransparentTimer')
 
 
 class PreferencesMixin:
     def load_settings(self):
-        """Загружает настройки из settings.json."""
-        if os.path.exists(self.settings_path):
+        """Invalid individual settings fall back to defaults; old JSON remains compatible."""
+        try:
+            with open(self.settings_path, "r", encoding="utf-8") as file:
+                data = json.load(file)
+            if not isinstance(data, dict):
+                raise ValueError("Expected JSON object")
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            logger.exception("Settings read failed")
+            return
+        bounds = {
+            "font_size": (10, 60), "opacity": (0.1, 1.0),
+            "progress_width": (120, 800), "progress_thickness": (4, 24),
+            "progress_opacity": (0.1, 1.0), "num_plays": (0, 100),
+            "warning_seconds": (0, 86400), "critical_seconds": (0, 86400),
+            "overtime_seconds": (1, 86400),
+        }
+        for key, (low, high) in bounds.items():
+            if key not in data:
+                continue
             try:
-                with open(self.settings_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    self.signal_file = data.get("signal_file", self.signal_file)
-                    self.font_size = data.get("font_size", self.font_size)
-                    self.font_family = data.get("font_family", "Consolas")
-                    self.font_weight = data.get("font_weight", "bold")
-                    self.bg_color = data.get("bg_color", self.bg_color)
-                    self.opacity = data.get("opacity", self.opacity)
-                    self.fg_positive = data.get("fg_positive", "#00FF00")
-                    self.fg_negative = data.get("fg_negative", "#FF0000")
-                    self.fg_idle = data.get("fg_idle", "#808080")
-                    self.show_clock = data.get("show_clock", True)
-                    self.show_progress = data.get("show_progress", True)
-                    self.progress_width = max(120, min(800, int(data.get("progress_width", 300))))
-                    self.progress_thickness = max(4, min(24, int(data.get("progress_thickness", 8))))
-                    self.progress_opacity = max(0.1, min(1.0, float(data.get("progress_opacity", 0.8))))
-                    self.num_plays = data.get("num_plays", 1)
-                    self.sound_enabled = data.get("sound_enabled", True)
-                    self.theme_name = data.get("theme_name", "flatly")
-                    self.hide_timer = data.get("hide_timer", False)
-                    self.mode = data.get("mode", self.mode)
-                    if self.mode not in ("Обратный отсчёт", "Секундомер", "Часы", "До заданного времени", "Последовательность"):
-                        self.mode = "Обратный отсчёт"
-                    self.target_time = data.get("target_time", self.target_time)
-                    self.sequence_text = data.get("sequence_text", self.sequence_text)
-                    for key in ("progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical"):
-                        setattr(self, key, bool(data.get(key, getattr(self, key))))
-                    for key in ("warning_seconds", "critical_seconds", "overtime_seconds"):
-                        setattr(self, key, max(1 if key == "overtime_seconds" else 0, min(86400, int(data.get(key, getattr(self, key))))))
-                    for key in ("fg_warning", "fg_critical"):
-                        value = data.get(key, getattr(self, key))
-                        if isinstance(value, str) and len(value) == 7 and value.startswith("#"):
-                            setattr(self, key, value)
-                    if isinstance(data.get("hotkeys"), dict):
-                        self.hotkey_bindings.update({k: v for k, v in data["hotkeys"].items() if k in hotkeys.DEFAULTS and isinstance(v, str)})
-            except Exception:
-                pass
+                value = type(getattr(self, key))(data[key])
+                setattr(self, key, max(low, min(high, value)))
+            except (ValueError, TypeError, OverflowError):
+                logger.warning("Ignoring invalid setting: %s", key)
+        for key in ("show_clock", "show_progress", "sound_enabled", "hide_timer", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical"):
+            if isinstance(data.get(key), bool):
+                setattr(self, key, data[key])
+        for key in ("signal_file", "font_family", "theme_name", "target_time", "sequence_text"):
+            if isinstance(data.get(key), str):
+                setattr(self, key, data[key])
+        for key, choices in (
+            ("bg_color", ("white", "black")), ("font_weight", ("normal", "bold")),
+            ("mode", ("Обратный отсчёт", "Секундомер", "Часы", "До заданного времени", "Последовательность")),
+        ):
+            if data.get(key) in choices:
+                setattr(self, key, data[key])
+        for key in ("fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical"):
+            value = data.get(key)
+            if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+                setattr(self, key, value)
+        self.critical_seconds = min(self.critical_seconds, self.warning_seconds)
+        if isinstance(data.get("hotkeys"), dict):
+            for key, value in data["hotkeys"].items():
+                if key in hotkeys.DEFAULTS and isinstance(value, str):
+                    try:
+                        hotkeys.parse_hotkey(value)
+                        self.hotkey_bindings[key] = value
+                    except ValueError:
+                        logger.warning("Ignoring invalid hotkey: %s", key)
 
     def save_settings(self):
         if self._save_job is not None:
@@ -96,7 +109,8 @@ class PreferencesMixin:
         if os.path.exists(self.presets_path):
             try:
                 with open(self.presets_path, "r", encoding="utf-8") as f:
-                    self.presets = json.load(f)
+                    data = json.load(f)
+                    self.presets = {key: value for key, value in data.items() if isinstance(key, str) and isinstance(value, dict)} if isinstance(data, dict) else {}
             except Exception:
                 self.presets = self.get_default_presets()
         else:
@@ -104,8 +118,13 @@ class PreferencesMixin:
 
     def save_presets(self):
         """Сохраняет пресеты в presets.json."""
-        with open(self.presets_path, "w", encoding="utf-8") as f:
-            json.dump(self.presets, f, indent=2, ensure_ascii=False)
+        try:
+            temporary = self.presets_path + ".tmp"
+            with open(temporary, "w", encoding="utf-8") as f:
+                json.dump(self.presets, f, indent=2, ensure_ascii=False)
+            os.replace(temporary, self.presets_path)
+        except OSError:
+            logger.exception("Preset save failed")
 
     def get_default_presets(self):
         """Возвращает стандартные пресеты."""
@@ -142,9 +161,17 @@ class PreferencesMixin:
         """Сохраняет новый пресет."""
         name = simpledialog.askstring("Сохранить пресет", "Введите имя пресета:")
         if name:
+            try:
+                minutes, seconds = int(self.minutes_entry.get() or 0), int(self.seconds_entry.get() or 0)
+                if minutes < 0 or seconds < 0:
+                    raise ValueError()
+            except ValueError:
+                messagebox.showwarning("Пресет", "Проверьте минуты и секунды.")
+                return
+            self.update_num_plays()
             preset = {
-                "minutes": int(self.minutes_entry.get() or 0),
-                "seconds": int(self.seconds_entry.get() or 0),
+                "minutes": minutes,
+                "seconds": seconds,
                 "font_size": self.font_size,
                 "opacity": self.opacity,
                 "bg_color": self.bg_color,
