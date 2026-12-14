@@ -1,0 +1,74 @@
+name: Publish release
+on:
+  push:
+    branches: [main]
+    paths: [version.json]
+    tags:
+      - 'v*'
+      - '[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: transparenttimer-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify version and main history
+        id: version
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          if ($LASTEXITCODE) { throw 'Release commit must be in main history' }
+          $Version = (Get-Content version.json -Raw | ConvertFrom-Json).version
+          if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version.json' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $Tag = $env:GITHUB_REF_NAME
+            if (($Tag -replace '^v','') -ne $Version) { throw 'Tag does not match version.json' }
+          } else {
+            if ($env:GITHUB_REF_NAME -ne 'main') { throw 'Release must be from main' }
+            $Tag = $Version
+          }
+          "tag=$Tag" >> $env:GITHUB_OUTPUT
+          $Existing = gh release list --limit 100 --json tagName | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Could not list releases' }
+          if ($Existing.tagName -contains $Tag -or $Existing.tagName -contains "v$Version" -or $Existing.tagName -contains $Version) {
+            "publish=false" >> $env:GITHUB_OUTPUT
+            Write-Host "Version $Version already has a release; skipping."
+          } else {
+            "publish=true" >> $env:GITHUB_OUTPUT
+            $TagCommit = git tag --list $Tag
+            if ($TagCommit) {
+              $Target = git rev-list -n 1 $Tag
+              if ($LASTEXITCODE -or $Target -ne $env:GITHUB_SHA) { throw 'Existing tag points to another commit' }
+            }
+          }
+      - uses: actions/setup-python@v5
+        if: steps.version.outputs.publish == 'true'
+        with:
+          python-version: '3.13'
+      - name: Install Inno Setup 6
+        if: steps.version.outputs.publish == 'true'
+        run: choco install innosetup -y --no-progress
+      - name: Test and build installer
+        if: steps.version.outputs.publish == 'true'
+        shell: pwsh
+        run: ./scripts/build.ps1 -Installer -Release
+      - name: Create release
+        if: steps.version.outputs.publish == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        shell: pwsh
+        run: |
+          gh release create "$env:RELEASE_TAG" dist/TransparentTimerSetup.exe dist/timer_portable.zip dist/sha256sum.txt --target "$env:GITHUB_SHA" --generate-notes
+          if ($LASTEXITCODE) { throw 'Release publication failed' }

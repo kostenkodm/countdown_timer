@@ -5,9 +5,26 @@ from ttkbootstrap.constants import *
 import tkinter.font as tkfont
 import time, os, sys, json, hashlib, requests, zipfile, io, subprocess, threading, shutil, tempfile
 import pygame
+import math
+from core.engine import Countdown, Stopwatch
+from core.modes import seconds_until, parse_sequence
+from core import updater
+from core.audio import ensure_default_alarm
+from core import windows, hotkeys
+from core.tray import Tray
+from core.preferences import PreferencesMixin
+from ui.control_panel import ControlPanelMixin
+from ui.overlays import OverlayMixin
+from ui.dialogs import DialogMixin
+import queue
+import logging
+from logging.handlers import RotatingFileHandler
 
 # Инициализация Pygame для воспроизведения звука
-pygame.mixer.init()
+try:
+    pygame.mixer.init()
+except pygame.error:
+    pass
 
 # === Пути для exe и настроек ===
 
@@ -33,111 +50,114 @@ except Exception:
 
 CONFIG_DIR = get_config_dir()
 PRESETS_PATH = os.path.join(CONFIG_DIR, "presets.json")
+logger = logging.getLogger("TransparentTimer")
+logger.setLevel(logging.INFO)
+try:
+    handler = RotatingFileHandler(os.path.join(CONFIG_DIR, "timer.log"), maxBytes=512000, backupCount=2, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logger.addHandler(handler)
+except OSError:
+    logger.addHandler(logging.NullHandler())
 
 # === Проверка обновлений ===
 
 def check_for_updates(parent):
-    """Проверяет наличие обновлений и запускает установщик."""
-    GITHUB_REPO = "https://github.com/kostenkodm/countdown_timer"
-    VERSION_FILE = os.path.join(os.path.dirname(__file__), "version.json")
-    RAW_VERSION_URL = f"{GITHUB_REPO}/raw/main/version.json"
-    RELEASE_URL = f"{GITHUB_REPO}/releases/latest/download/TransparentTimerSetup.exe"
-
-    # --- Версии ---
-    def get_local_version():
-        try:
-            with open(VERSION_FILE, encoding="utf-8") as f:
-                return json.load(f).get("version", "0.0.0")
-        except Exception:
-            return "0.0.0"
-
-    def get_remote_version():
-        try:
-            r = requests.get(RAW_VERSION_URL, timeout=5)
-            if r.status_code == 200:
-                return r.json().get("version", "0.0.0")
-        except Exception:
-            pass
-        return "0.0.0"
-
-    def is_newer(v_remote, v_local):
-        try:
-            return tuple(map(int, v_remote.split("."))) > tuple(map(int, v_local.split(".")))
-        except Exception:
-            return False
-
-    local = get_local_version()
-    remote = get_remote_version()
-    update_available = is_newer(remote, local)
-
-    # --- GUI ---
+    """All Tk operations run on the main thread."""
+    existing = getattr(parent, "_update_window", None)
+    if existing is not None and existing.winfo_exists():
+        existing.lift()
+        return
     win = tk.Toplevel(parent)
+    parent._update_window = win
     win.title("Обновление программы")
-    win.geometry("340x200")
+    win.geometry("360x210")
     win.resizable(False, False)
     win.attributes("-topmost", True)
     win.grab_set()
+    messages = queue.Queue()
+    cancelled = threading.Event()
+    status = tk.StringVar(value="Проверка версии...")
+    tk.Label(win, textvariable=status, wraplength=330, justify="center").pack(pady=15)
+    progress = tk.DoubleVar(value=0)
+    ttk.Progressbar(win, variable=progress, maximum=100, length=300).pack(pady=5)
 
-    tk.Label(
-        win,
-        text=f"Текущая версия: {local}\nДоступная версия: {remote}",
-        justify="center",
-        font=("Segoe UI", 10)
-    ).pack(pady=10)
+    def cancel():
+        cancelled.set()
+        win.destroy()
 
-    progress_var = tk.StringVar(value="Ожидание...")
-    tk.Label(win, textvariable=progress_var, font=("Segoe UI", 9)).pack(pady=5)
-
-    def download_and_install():
+    def check():
         try:
-            temp_path = os.path.join(tempfile.gettempdir(), "TransparentTimerSetup.exe")
-            progress_var.set("Скачивание установщика...")
-            win.update()
+            messages.put(("version", updater.remote_version()))
+        except Exception as exc:
+            messages.put(("error", str(exc)))
 
-            # Добавляем заголовки для отключения кэша и уникальный параметр
-            headers = {
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                'Pragma': 'no-cache',
-                'Expires': '0'
-            }
-            import time
-            timestamp = int(time.time())
-            release_url_with_no_cache = f"{RELEASE_URL}?_={timestamp}"
+    def download():
+        try:
+            path, verified = updater.download_installer(lambda n, t: messages.put(("progress", (n, t))), cancelled)
+            if cancelled.is_set():
+                shutil.rmtree(path.parent, ignore_errors=True)
+            else:
+                messages.put(("ready", (path, verified)))
+        except InterruptedError:
+            pass
+        except Exception as exc:
+            messages.put(("error", str(exc)))
 
-            r = requests.get(release_url_with_no_cache, stream=True, timeout=30, headers=headers)
-            total = int(r.headers.get("content-length", 0))
-            downloaded = 0
-            with open(temp_path, "wb") as f:
-                for chunk in r.iter_content(chunk_size=8192):
-                    if not chunk:
-                        continue
-                    f.write(chunk)
-                    downloaded += len(chunk)
+    def start_download():
+        action.config(state="disabled")
+        status.set("Загрузка установщика...")
+        threading.Thread(target=download, daemon=True).start()
+
+    action = ttk.Button(win, text="Обновить", command=start_download, state="disabled")
+    action.pack(pady=8)
+    ttk.Button(win, text="Отмена", command=cancel).pack()
+    win.protocol("WM_DELETE_WINDOW", cancel)
+
+    def poll():
+        if not win.winfo_exists():
+            return
+        try:
+            while True:
+                event, value = messages.get_nowait()
+                if event == "version":
+                    status.set(f"Текущая версия: {VERSION}\nДоступная версия: {value}")
+                    action.config(text="Обновить" if updater.is_newer(value, VERSION) else "Переустановить", state="normal")
+                elif event == "progress":
+                    received, total = value
                     if total:
-                        progress = downloaded / total * 100
-                        progress_var.set(f"Загрузка: {progress:.1f}%")
-                        win.update()
+                        progress.set(received / total * 100)
+                        status.set(f"Загрузка: {received / total * 100:.1f}%")
+                    else:
+                        status.set(f"Загружено: {received / 1048576:.1f} МБ")
+                elif event == "ready":
+                    path, verified = value
+                    progress.set(100)
+                    if not verified and not messagebox.askyesno("Контрольная сумма", "В этом релизе нет SHA-256. Продолжить установку?", parent=win):
+                        shutil.rmtree(path.parent, ignore_errors=True)
+                        status.set("Установка отменена.")
+                        action.config(state="normal")
+                        continue
+                    status.set("Запуск установщика...")
+                    try:
+                        updater.launch_installer(path)
+                    except OSError as exc:
+                        logger.exception("Installer launch failed")
+                        status.set(f"Ошибка запуска: {exc}")
+                        action.config(state="normal")
+                    else:
+                        getattr(parent, "_close_application", parent.destroy)()
+                        return
+                elif event == "error":
+                    logger.error("Update failed: %s", value)
+                    status.set(f"Ошибка: {value}")
+                    action.config(state="disabled")
+        except queue.Empty:
+            pass
+        win.after(100, poll)
 
-            progress_var.set("Запуск установщика...")
-            win.update()
+    threading.Thread(target=check, daemon=True).start()
+    win.after(100, poll)
 
-            # Запускаем установщик и закрываем все окна
-            subprocess.Popen([temp_path], shell=True)
-            parent.destroy()  # Закрываем главное окно
-            if hasattr(parent, "timer_window"):
-                parent.timer_window.destroy()  # Закрываем окно таймера
-            win.destroy()
-
-        except Exception as e:
-            messagebox.showerror("Ошибка", f"Не удалось обновить:\n{e}")
-            win.destroy()
-
-    def start_update():
-        threading.Thread(target=download_and_install, daemon=True).start()
-
-    action_text = "Обновить" if update_available else "Переустановить"
-    tk.Button(win, text=action_text, width=20, command=start_update).pack(pady=10)
-    tk.Button(win, text="Отмена", width=10, command=win.destroy).pack(pady=5)
 
 class InfoDialog(tk.Toplevel):
     """Окно с информацией о приложении."""
@@ -161,24 +181,61 @@ class InfoDialog(tk.Toplevel):
         tk.Label(self, text=f"Текущая версия: {current_version}", font=("Segoe UI", 10), fg="#555555", bg="#ffffff").pack(pady=5)
         tk.Label(self, text=f"Доступная версия: {latest_version or 'неизвестно'}", font=("Segoe UI", 10), fg="#555555", bg="#ffffff").pack(pady=(0, 15))
 
-class TransparentTimer:
+class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, PreferencesMixin):
     """Основной класс приложения TransparentTimer."""
     def __init__(self, root):
         self.root = root
+        self._save_job = None
+        self.root.protocol('WM_DELETE_WINDOW', self.close)
+        self.root._close_application = self.close
         self.root.title(f"Таймер - {VERSION}")
         self.root.attributes("-topmost", True)
         self.settings_path = os.path.join(CONFIG_DIR, "settings.json")
         self.position_path = os.path.join(CONFIG_DIR, "position.json")
+        self.presets_path = PRESETS_PATH
         self.show_clock = True
         self.show_progress = True
-        self.hide_timer = False  # Новая переменная для скрытия таймера
+        self.hide_timer = False
+        self.engine = Countdown()
+        self.mode = 'Обратный отсчёт'
+        self.active_mode = self.mode
+        self.target_time = '18:00'
+        self.sequence_text = 'Доклад | 5:00; Вопросы | 2:00'
+        self.stage_queue = []
+        self.paused = False
+        self._remaining_precise = 0.0
+        self._alarm_generation = 0
+        self.progress_width = 300
+        self.progress_thickness = 8
+        self.progress_opacity = 0.8
+        self.progress_vertical = False
+        self.progress_reverse = False
+        self.progress_ticks = False
+        self.progress_track = True
+        self.progress_rounded = False
+        self.progress_smooth = True
+        self.warning_enabled = True
+        self.warning_seconds = 60
+        self.critical_seconds = 10
+        self.overtime_seconds = 300
+        self.fg_warning = '#FFD000'
+        self.fg_critical = '#FF8C00'
+        self.blink_critical = False
+        self.progress_pos = None
+        self.hotkey_bindings = hotkeys.DEFAULTS.copy()
+        self.hotkey_events = queue.Queue()
+        self.hotkey_service = None
+        self.overlays_hidden = False
+        self.timer_locked = False
+        self.progress_locked = False
 
         # Инициализация переменных
         self.time_left = 0
         self.initial_time = 0
         self.running = False
         self.signal_played = False
-        self.signal_file = os.path.join(BASE_DIR, "alarm.wav")
+        self.default_alarm = ensure_default_alarm(BASE_DIR, CONFIG_DIR)
+        self.signal_file = self.default_alarm
         self.font_size = 33
         self.font_family = "Consolas"
         self.font_weight = "bold"
@@ -204,6 +261,9 @@ class TransparentTimer:
 
         # Загрузка настроек
         self.load_settings()
+        self.engine.overtime = self.overtime_seconds
+        if not os.path.isfile(self.signal_file):
+            self.signal_file = self.default_alarm
         try:
             self.root.style.theme_use(self.theme_name)
             self.update_title_bar_color()
@@ -212,16 +272,25 @@ class TransparentTimer:
             self.root.style.theme_use(self.theme_name)
             self.update_title_bar_color()
         self.load_position()
+        self.load_progress_position()
         self.load_presets()
         self.create_main_window()
         self.create_timer_window()
         self.apply_settings()
+        self.on_mode_change()
         self.update_clock()
+        self.root.after(50, self._timer_tick)
 
         # Привязка перемещения только к фрейму, исключая слайдеры и поля ввода
         self.root.bind("<ButtonPress-1>", self.start_move)
         self.root.bind("<B1-Motion>", self.do_move)
         self.root.bind("<ButtonRelease-1>", self.stop_move)
+        self.root.report_callback_exception = self.report_callback_exception
+        self._start_hotkeys()
+        self.tray = Tray(os.path.join(BASE_DIR, 'clock.ico'), self.hotkey_events)
+        self.tray.start()
+        self.root.after(100, self._poll_hotkeys)
+        self.root.after_idle(self.restore_overlays)
 
     def create_custom_title_bar(self):
         """Создаёт кастомную панель заголовка с кнопками меню."""
@@ -245,14 +314,90 @@ class TransparentTimer:
         self.title_label.pack(side="left", padx=10, pady=5)
 
         # Кнопка закрытия
-        self.close_button = tk.Button(self.title_bar, text="✕", command=self.root.quit, bg="#F0F0F0", fg="#FF0000", font=("Segoe UI", 10), bd=0, padx=5, pady=2)
+        self.close_button = tk.Button(self.title_bar, text="✕", command=self.close, bg="#F0F0F0", fg="#FF0000", font=("Segoe UI", 10), bd=0, padx=5, pady=2)
         self.close_button.pack(side="right", padx=5)
+        ttk.Button(self.title_bar, text="Клавиши", command=self.open_hotkey_settings, style="secondary.TButton").pack(side="left", padx=3)
+        ttk.Button(self.title_bar, text="−", command=self.hide_panel, width=2).pack(side="right", padx=2)
+
+    def hide_panel(self):
+        if not self.tray.ready.is_set():
+            messagebox.showwarning("Трей", "Значок в системном трее недоступен.")
+            return
+        self.root.withdraw()
+
+    def show_panel(self):
+        self.root.deiconify()
+        self.root.lift()
+
+    def _start_hotkeys(self):
+        if self.hotkey_service:
+            self.hotkey_service.close()
+        self.hotkey_service = hotkeys.Hotkeys(self.hotkey_bindings, self.hotkey_events)
+        self.hotkey_service.start()
+
+    def _poll_hotkeys(self):
+        actions = {
+            "toggle": self.start_timer,
+            "stop": self.stop_timer,
+            "add": lambda: self.adjust_time(60),
+            "subtract": lambda: self.adjust_time(-60),
+            "visibility": self.toggle_overlays,
+            "unlock": self.unlock_overlays,
+            "show_panel": self.show_panel,
+            "exit": self.close,
+        }
+        try:
+            while True:
+                kind, value = self.hotkey_events.get_nowait()
+                if kind == "error":
+                    logger.warning("%s", value)
+                elif value in actions:
+                    actions[value]()
+                    if value == "exit":
+                        return
+        except queue.Empty:
+            pass
+        self.root.after(100, self._poll_hotkeys)
+
+    def adjust_time(self, seconds):
+        if self.running or self.paused:
+            previous = self._remaining_precise
+            snap = self.engine.adjust(seconds)
+            if previous <= 0 < snap.remaining:
+                self._alarm_generation += 1
+            self._consume_snapshot(snap)
+        else:
+            try:
+                total = int(self.minutes_entry.get()) * 60 + int(self.seconds_entry.get())
+            except ValueError:
+                total = 0
+            minutes, remainder = divmod(max(1, total + seconds), 60)
+            for entry, value in ((self.minutes_entry, minutes), (self.seconds_entry, remainder)):
+                entry.delete(0, tk.END)
+                entry.insert(0, str(value))
+
+    def toggle_overlays(self):
+        self.overlays_hidden = not self.overlays_hidden
+        self._refresh_timer_visibility()
+        self._sync_progress_visibility()
+
+    def unlock_overlays(self):
+        self.timer_locked = self.progress_locked = False
+        self._apply_locks()
+
+    def _apply_locks(self):
+        for window, locked in ((self.timer_window, self.timer_locked), (self.progress_window, self.progress_locked)):
+            if window.winfo_ismapped():
+                try:
+                    windows.click_through(window, locked)
+                except OSError:
+                    logger.exception("Overlay lock failed")
 
     def start_move(self, event):
         """Начинает перемещение окна, если клик не на слайдере или поле ввода."""
         # Проверяем, не кликнули ли на слайдеры или поля ввода
         widget = self.root.winfo_containing(event.x_root, event.y_root)
-        if widget not in [self.font_scale, self.opacity_scale, self.minutes_entry, self.seconds_entry, self.num_plays_entry]:
+        if widget in (self.title_bar, self.title_label):
             self._drag_x = event.x
             self._drag_y = event.y
 
@@ -286,398 +431,80 @@ class TransparentTimer:
         self.title_label.config(bg=color, fg=fg_color)
         self.close_button.config(bg=color, fg="#FF0000" if color == "#F0F0F0" else fg_color)
 
-    def open_theme_selection(self):
-        """Открывает модальное окно для выбора темы, шрифта и цветов."""
-        theme_win = tk.Toplevel(self.root)
-        theme_win.title("Настройки темы и шрифта")
-        theme_win.geometry("300x360")
-        theme_win.resizable(False, False)
-        theme_win.attributes("-topmost", True)
-        theme_win.grab_set()
-        theme_win.focus_set()
-
-        # Выбор темы
-        ttk.Label(theme_win, text="Выберите тему:").pack(pady=5)
-        theme_var = tk.StringVar(value=self.theme_name)
-        theme_combo = ttk.Combobox(theme_win, textvariable=theme_var, values=[
-            "darkly", "flatly", "cyborg", "litera", "minty", "morph", "pulse", "sandstone",
-            "simplex", "solar", "superhero", "united", "vapor", "yeti"
-        ], state="readonly")
-        theme_combo.pack(pady=5)
-        theme_combo.bind("<<ComboboxSelected>>", lambda e: self.change_theme(theme_var.get()))
-
-        # Выбор шрифта
-        ttk.Label(theme_win, text="Выберите шрифт:").pack(pady=5)
-        font_frame = ttk.Frame(theme_win)
-        font_frame.pack(pady=5, fill="x", padx=10)
-        self.font_var = tk.StringVar(value=self.font_family)
-        font_combo = ttk.Combobox(font_frame, textvariable=self.font_var, values=["Consolas", "Arial", "Courier New", "Times New Roman"], state="readonly")
-        font_combo.pack(side="left", fill="x", expand=True)
-        font_combo.bind("<<ComboboxSelected>>", lambda e: self.change_font(self.font_var.get(), self.font_weight))
-        ttk.Button(font_frame, text="...", command=self.open_font_dialog, width=3).pack(side="left", padx=5)
-
-        # Выбор цветов
-        ttk.Label(theme_win, text="Цвета текста таймера:").pack(pady=5)
-        color_frame = ttk.Frame(theme_win)
-        color_frame.pack(pady=5, fill="x", padx=10)
-        
-        # Цвет для времени > 0
-        positive_frame = ttk.Frame(color_frame)
-        positive_frame.pack(fill="x", pady=2)
-        ttk.Button(positive_frame, text="Больше 0", command=lambda: self.choose_color("positive")).pack(side="left", fill="x", expand=True)
-        ttk.Button(positive_frame, text="Сброс", command=lambda: self.reset_color("positive"), style="secondary.TButton", width=8).pack(side="right")
-        
-        # Цвет для времени < 0
-        negative_frame = ttk.Frame(color_frame)
-        negative_frame.pack(fill="x", pady=2)
-        ttk.Button(negative_frame, text="Меньше 0", command=lambda: self.choose_color("negative")).pack(side="left", fill="x", expand=True)
-        ttk.Button(negative_frame, text="Сброс", command=lambda: self.reset_color("negative"), style="secondary.TButton", width=8).pack(side="right")
-        
-        # Цвет для состояния покоя
-        idle_frame = ttk.Frame(color_frame)
-        idle_frame.pack(fill="x", pady=2)
-        ttk.Button(idle_frame, text="Часы", command=lambda: self.choose_color("idle")).pack(side="left", fill="x", expand=True)
-        ttk.Button(idle_frame, text="Сброс", command=lambda: self.reset_color("idle"), style="secondary.TButton", width=8).pack(side="right")
-
-    def choose_color(self, color_type):
-        """Открывает диалог выбора цвета для текста таймера."""
-        initial_color = getattr(self, f"fg_{color_type}")
-        color = colorchooser.askcolor(initialcolor=initial_color, title=f"Выберите цвет ({color_type})")
-        if color[1]:
-            if color_type == "positive":
-                self.fg_positive = color[1]
-            elif color_type == "negative":
-                self.fg_negative = color[1]
-            elif color_type == "idle":
-                self.fg_idle = color[1]
-            self.apply_settings()
-            self.save_settings()
-
-    def reset_color(self, color_type):
-        """Сбрасывает цвет текста таймера к значению по умолчанию."""
-        default_colors = {
-            "positive": "#00FF00",
-            "negative": "#FF0000",
-            "idle": "#808080"
-        }
-        if color_type in default_colors:
-            setattr(self, f"fg_{color_type}", default_colors[color_type])
-            self.apply_settings()
-            self.save_settings()
-
-    def open_font_dialog(self):
-        """Открывает диалог выбора шрифта."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title("Выбор шрифта")
-        dialog.geometry("300x220")
-        dialog.resizable(False, False)
-        dialog.attributes("-topmost", True)
-        dialog.grab_set()
-
-        ttk.Label(dialog, text="Семейство шрифта:").pack(pady=5)
-        font_families = sorted(list(tkfont.families()))
-        font_family_var = tk.StringVar(value=self.font_family)
-        font_combo = ttk.Combobox(dialog, textvariable=font_family_var, values=font_families, state="readonly")
-        font_combo.pack(pady=5, fill="x", padx=10)
-
-        ttk.Label(dialog, text="Стиль шрифта:").pack(pady=5)
-        font_weight_var = tk.StringVar(value=self.font_weight)
-        weight_combo = ttk.Combobox(dialog, textvariable=font_weight_var, values=["normal", "bold"], state="readonly")
-        weight_combo.pack(pady=5, fill="x", padx=10)
-
-        def apply_font():
-            self.change_font(font_family_var.get(), font_weight_var.get())
-            dialog.destroy()
-
-        ttk.Button(dialog, text="Применить", command=apply_font).pack(pady=10)
-
-    def change_theme(self, new_theme):
-        """Меняет тему на лету и сохраняет, обновляя цвет заголовка."""
-        self.theme_name = new_theme
-        try:
-            self.root.style.theme_use(self.theme_name)
-            if hasattr(self, "progress_bar"):
-                color = self.fg_positive if self.time_left > 0 else self.fg_negative if self.time_left < 0 else self.fg_idle
-                try:
-                    self.style.configure("Horizontal.ThinProgressBar.TProgressbar", background=color)
-                except Exception:
-                    self.style.configure("Horizontal.TProgressbar", background=color)
-            self.update_title_bar_color()
-        except Exception:
-            self.theme_name = "flatly"
-            self.root.style.theme_use(self.theme_name)
-            self.update_title_bar_color()
-        self.apply_settings()
-        self.save_settings()
-
-    def change_font(self, new_font, new_weight):
-        """Меняет шрифт таймера на лету и сохраняет."""
-        self.font_family = new_font
-        self.font_weight = new_weight
-        self.apply_settings()
-        self.save_settings()
-
-    def toggle_progress_bar(self):
-        """Включает/выключает прогресс-бар."""
-        self.show_progress = self.progress_var.get()
-        if self.show_progress:
-            self.progress_bar.pack(fill="x", padx=5, pady=2)
-        else:
-            self.progress_bar.pack_forget()
-        self.save_settings()
-
-    def create_main_window(self):
-        """Создаёт главное окно с современной темой и уменьшенными вертикальными отступами."""
-        # Основной фрейм (сдвигаем вниз из-за кастомного заголовка)
-        main_frame = ttk.Frame(self.root, padding=8)
-        main_frame.pack(fill="both", expand=True, pady=(0, 0))  # Отступ сверху для заголовка
-
-        # Блок времени
-        time_frame = ttk.Labelframe(main_frame, text="Время", padding=5)
-        time_frame.pack(fill="x", pady=3)
-        ttk.Label(time_frame, text="Минуты:").grid(row=0, column=0, padx=10, pady=3, sticky="e")
-        self.minutes_entry = ttk.Entry(time_frame, width=8)
-        self.minutes_entry.insert(0, "3")
-        self.minutes_entry.grid(row=0, column=1, pady=3)
-        ttk.Label(time_frame, text="Секунды:").grid(row=0, column=2, padx=10, pady=3, sticky="e")
-        self.seconds_entry = ttk.Entry(time_frame, width=8)
-        self.seconds_entry.insert(0, "0")
-        self.seconds_entry.grid(row=0, column=3, pady=3)
-
-        # Блок визуала
-        visual_frame = ttk.Labelframe(main_frame, text="Визуал", padding=5)
-        visual_frame.pack(fill="x", pady=3)
-        ttk.Label(visual_frame, text="Размер шрифта:").grid(row=0, column=0, padx=10, pady=3, sticky="e")
-        self.font_scale = ttk.Scale(visual_frame, from_=10, to=60, orient=tk.HORIZONTAL, command=lambda v: self.apply_settings())
-        self.font_scale.set(self.font_size)
-        self.font_scale.grid(row=0, column=1, sticky="we", pady=3)
-        self.font_value_label = ttk.Label(visual_frame, text=str(self.font_size), width=4)
-        self.font_value_label.grid(row=0, column=2, padx=5, pady=3)
-        ttk.Label(visual_frame, text="Прозрачность:").grid(row=1, column=0, padx=10, pady=3, sticky="e")
-        self.opacity_scale = ttk.Scale(visual_frame, from_=0.1, to=1.0, orient=tk.HORIZONTAL, command=lambda v: self.apply_settings())
-        self.opacity_scale.set(self.opacity)
-        self.opacity_scale.grid(row=1, column=1, sticky="we", pady=3)
-        self.opacity_value_label = ttk.Label(visual_frame, text=f"{self.opacity:.2f}", width=4)
-        self.opacity_value_label.grid(row=1, column=2, padx=5, pady=3)
-        ttk.Label(visual_frame, text="Цвет фона:").grid(row=2, column=0, padx=10, pady=3, sticky="e")
-        self.bg_var = tk.StringVar(value="Белый" if self.bg_color == "white" else "Чёрный")
-        bg_combo = ttk.Combobox(visual_frame, textvariable=self.bg_var, values=["Белый", "Чёрный"], state="readonly", width=10)
-        bg_combo.grid(row=2, column=1, columnspan=2, pady=3, sticky="w")
-        bg_combo.bind("<<ComboboxSelected>>", lambda e: self.apply_settings())
-
-        # Блок звука
-        sound_frame = ttk.Labelframe(main_frame, text="Звук", padding=5)
-        sound_frame.pack(fill="x", pady=3)
-        ttk.Label(sound_frame, text="Кол-во воспр.:").grid(row=0, column=0, padx=10, pady=3, sticky="e")
-        self.num_plays_entry = ttk.Entry(sound_frame, width=8)
-        self.num_plays_entry.insert(0, str(self.num_plays))
-        self.num_plays_entry.grid(row=0, column=1, pady=3)
-        self.num_plays_entry.bind("<FocusOut>", lambda e: self.update_num_plays())
-        self.sound_var = tk.BooleanVar(value=self.sound_enabled)
-        ttk.Checkbutton(sound_frame, text="Воспроизводить сигнал", variable=self.sound_var, command=self.toggle_sound).grid(row=1, column=0, columnspan=3, pady=3, sticky="w")
-        # Кнопки для выбора и воспроизведения сигнала справа
-        ttk.Button(sound_frame, text="Выбрать", command=self.choose_signal, width=9, style="secondary.TButton").grid(row=0, column=2, padx=5, pady=3)
-        ttk.Button(sound_frame, text="▶", command=self.play_sound, width=2, style="secondary.TButton").grid(row=0, column=3, padx=5, pady=3)
-
-        # Блок пресетов
-        preset_frame = ttk.Labelframe(main_frame, text="Пресеты", padding=5)
-        preset_frame.pack(fill="x", pady=3)
-        ttk.Label(preset_frame, text="Выбрать:").grid(row=0, column=0, padx=10, pady=3, sticky="e")
-        self.preset_var = tk.StringVar()
-        self.preset_combo = ttk.Combobox(preset_frame, textvariable=self.preset_var, state="readonly", width=10)
-        self.update_preset_menu()
-        self.preset_combo.grid(row=0, column=1, pady=3)
-        preset_button_frame = ttk.Frame(preset_frame)
-        preset_button_frame.grid(row=0, column=2, padx=10, pady=3)
-        ttk.Button(preset_button_frame, text="Сохранить", command=self.save_new_preset, style="secondary.TButton").pack(side="left", padx=3)
-        ttk.Button(preset_button_frame, text="Удалить", command=self.delete_preset, style="secondary.TButton").pack(side="left", padx=3)
-
-        # Блок кнопок
-        button_frame = ttk.Frame(main_frame, padding=5)
-        button_frame.pack(fill="x", pady=5)
-        ttk.Button(button_frame, text="Старт", command=self.start_timer, width=13, style="success.TButton").pack(side="left", padx=3)
-        ttk.Button(button_frame, text="Стоп", command=self.stop_timer, width=13).pack(side="left", padx=3)
-        ttk.Button(button_frame, text="Сброс поз.", command=self.reset_timer_position, width=12, style="danger.TButton").pack(side="left", padx=3)
-
-        # Блок чекбоксов
-        bottom_frame = ttk.Frame(main_frame)
-        bottom_frame.pack(fill="x", pady=3)
-        self.clock_var = tk.BooleanVar(value=self.show_clock)
-        ttk.Checkbutton(bottom_frame, text="Часы", variable=self.clock_var, command=self.toggle_clock_mode).pack(side="left", pady=3, padx=10)
-        # Чекбокс для скрытия таймера
-        self.hide_timer_var = tk.BooleanVar(value=self.hide_timer)
-        ttk.Checkbutton(bottom_frame, text="Скрывать в покое", variable=self.hide_timer_var, command=self.toggle_timer_visibility).pack(side="left", pady=3, padx=10)
-        self.progress_var = tk.BooleanVar(value=self.show_progress)
-        ttk.Checkbutton(bottom_frame, text="Полоска", variable=self.progress_var, command=self.toggle_progress_bar).pack(side="left", pady=3, padx=10)
-
-
-    def create_timer_window(self):
-        """Создаёт прозрачное окно таймера с прогресс-баром."""
-        self.timer_window = tk.Toplevel(self.root)
-        self.timer_window.overrideredirect(True)
-        self.timer_window.attributes("-topmost", True)
-        self.timer_window.attributes("-alpha", self.opacity)
-
-        if self.timer_pos:
-            self.timer_window.geometry(f"300x80+{self.timer_pos['x']}+{self.timer_pos['y']}")
-        else:
-            screen_w = self.timer_window.winfo_screenwidth()
-            screen_h = self.timer_window.winfo_screenheight()
-            x = screen_w // 2 - 150
-            y = screen_h // 2 - 40
-            self.timer_window.geometry(f"300x80+{x}+{y}")
-
-        self.timer_label = tk.Label(
-            self.timer_window,
-            text="00:00",
-            font=(self.font_family, self.font_size, self.font_weight),
-            fg=self.fg_positive,
-            bg=self.bg_color,
-        )
-        self.timer_label.pack(expand=True, fill="both")
-
-        try:
-            self.progress_bar = ttk.Progressbar(
-                self.timer_window,
-                orient=tk.HORIZONTAL,
-                length=300,
-                mode="determinate",
-                style="Horizontal.ThinProgressBar.TProgressbar"
-            )
-        except Exception:
-            self.progress_bar = ttk.Progressbar(
-                self.timer_window,
-                orient=tk.HORIZONTAL,
-                length=300,
-                mode="determinate",
-                style="Horizontal.TProgressbar"
-            )
-        if self.show_progress:
-            self.progress_bar.pack(fill="x", padx=5, pady=2)
-
-        self.timer_window.attributes("-transparentcolor", self.bg_color)
-
-        self.timer_label.bind("<ButtonPress-1>", self.start_move_timer)
-        self.timer_label.bind("<B1-Motion>", self.do_move_timer)
-        self.timer_label.bind("<ButtonRelease-1>", lambda e: self.save_position())
-        self.toggle_timer_visibility()  # Применяем начальное состояние видимости
-
-    def start_move_timer(self, event):
-        """Начинает перемещение окна таймера."""
-        self._drag_x = event.x
-        self._drag_y = event.y
-
-    def do_move_timer(self, event):
-        """Перемещает окно таймера."""
-        x = self.timer_window.winfo_x() + (event.x - self._drag_x)
-        y = self.timer_window.winfo_y() + (event.y - self._drag_y)
-        self.timer_window.geometry(f"+{x}+{y}")
-
-    def toggle_clock_mode(self):
-        """Включает/выключает показ текущего времени."""
-        self.show_clock = self.clock_var.get()
-        self.save_settings()
-        self.update_clock()
-
-    def toggle_progress_bar(self):
-        """Включает/выключает прогресс-бар."""
-        self.show_progress = self.progress_var.get()
-        if self.show_progress:
-            self.progress_bar.pack(fill="x", padx=5, pady=2)
-        else:
-            self.progress_bar.pack_forget()
-        self.save_settings()
-
-    def toggle_timer_visibility(self):
-        """Включает/выключает видимость окна таймера."""
-        self.hide_timer = self.hide_timer_var.get()
-        if self.hide_timer and not self.running and self.time_left == 0:
-            self.timer_window.withdraw()
-        else:
-            self.timer_window.deiconify()
-        self.save_settings()
-
-    def update_clock(self):
-        """Обновляет часы в окне таймера, если он не активен."""
-        if not self.running and self.time_left == 0:
-            if self.show_clock:
-                now = time.strftime("%H:%M:%S")
-                self.timer_label.config(text=now, fg=self.fg_idle)
-            else:
-                self.timer_label.config(text="00:00", fg=self.fg_idle)
-            if hasattr(self, "progress_bar") and self.show_progress:
-                self.progress_bar["value"] = 0
-                try:
-                    self.style.configure("Horizontal.ThinProgressBar.TProgressbar", background=self.fg_idle)
-                except Exception:
-                    self.style.configure("Horizontal.TProgressbar", background=self.fg_idle)
-            self.toggle_timer_visibility()
-        self.root.after(1000, self.update_clock)
-
-    def apply_settings(self):
-        """Применяет настройки (шрифт, прозрачность, цвет фона, цвета текста)."""
-        if not hasattr(self, "timer_window"):
+    def on_mode_change(self, event=None):
+        if self.running or self.paused:
+            self.mode_var.set(self.mode)
             return
-        self.font_size = int(self.font_scale.get())
-        self.opacity = float(self.opacity_scale.get())
-        self.bg_color = "white" if self.bg_var.get() == "Белый" else "black"
-        self.timer_window.attributes("-alpha", self.opacity)
-        self.timer_window.config(bg=self.bg_color)
-        color = self.fg_positive if self.time_left > 0 else self.fg_negative if self.time_left < 0 else self.fg_idle
-        self.timer_label.config(
-            bg=self.bg_color,
-            font=(self.font_family, self.font_size, self.font_weight),
-            fg=color
-        )
-        if hasattr(self, "progress_bar"):
-            try:
-                self.style.configure("Horizontal.ThinProgressBar.TProgressbar", background=color)
-            except Exception:
-                self.style.configure("Horizontal.TProgressbar", background=color)
-        self.timer_window.attributes("-transparentcolor", self.bg_color)
-        self.font_value_label.config(text=str(self.font_size))
-        self.opacity_value_label.config(text=f"{self.opacity:.2f}")
+        self.mode = self.mode_var.get()
+        self.start_button.config(state="disabled" if self.mode == "Часы" else "normal")
+        self.stage_label.config(text=self.target_time if self.mode == "До заданного времени" else "")
+        self.update_clock()
         self.save_settings()
 
     def start_timer(self):
-        """Запускает таймер."""
-        try:
-            minutes = int(self.minutes_entry.get())
-            seconds = int(self.seconds_entry.get())
-            self.time_left = minutes * 60 + seconds
-            self.initial_time = self.time_left
-            self.update_num_plays()
-        except ValueError:
+        if self.running:
+            self.pause_timer()
             return
-        self.signal_played = False
-        if not self.running:
-            self.running = True
-            self.timer_window.deiconify()  # Показываем окно при старте
-            threading.Thread(target=self.update_timer, daemon=True).start()
+        if self.paused:
+            self._consume_snapshot(self.engine.resume())
+        else:
+            if self.mode == "Часы":
+                return
+            try:
+                self.active_mode = self.mode
+                self.stage_queue = []
+                if self.mode == "Секундомер":
+                    self.engine = Stopwatch()
+                    snap = self.engine.start()
+                else:
+                    self.engine = Countdown(overtime=self.overtime_seconds)
+                    if self.mode == "До заданного времени":
+                        duration = seconds_until(self.target_time)
+                    elif self.mode == "Последовательность":
+                        self.stage_queue = parse_sequence(self.sequence_text)
+                        name, duration = self.stage_queue.pop(0)
+                        self.stage_label.config(text=name)
+                    else:
+                        minutes = int(self.minutes_entry.get())
+                        seconds = int(self.seconds_entry.get())
+                        if minutes < 0 or seconds < 0:
+                            raise ValueError("Отрицательная длительность")
+                        duration = minutes * 60 + seconds
+                    snap = self.engine.start(duration)
+            except ValueError as exc:
+                messagebox.showwarning("Время", str(exc) or "Укажите положительную продолжительность.")
+                return
+            self.update_num_plays()
+            self._alarm_generation += 1
+            self._consume_snapshot(snap)
+        self.mode_combo.config(state="disabled")
+        self.start_button.config(text="Пауза")
+        self._refresh_timer_visibility()
+        self._sync_progress_visibility()
 
     def pause_timer(self):
-        """Приостанавливает таймер."""
-        self.running = False
+        if not self.running:
+            return
+        self._consume_snapshot(self.engine.pause())
+        if self.paused:
+            self.start_button.config(text="Продолжить")
 
     def stop_timer(self):
-        """Останавливает таймер и сбрасывает время."""
-        self.running = False
-        self.time_left = 0
-        self.initial_time = 0
+        self.engine.stop()
+        self.running = self.paused = False
+        self._alarm_generation += 1
+        self._remaining_precise = 0.0
+        self.time_left = self.initial_time = 0
         self.signal_played = False
-        self.update_label()
+        self.stage_queue = []
+        self.mode_combo.config(state="readonly")
+        self.start_button.config(text="Старт")
+        self.on_mode_change()
+        self._sync_progress_visibility()
         self.show_current_time()
 
     def show_current_time(self):
-        """Показывает текущее время в окне таймера."""
-        now = time.strftime("%H:%M:%S")
-        self.timer_label.config(text=now, fg=self.fg_idle)
-        if hasattr(self, "progress_bar") and self.show_progress:
-            self.progress_bar["value"] = 0
-            try:
-                self.style.configure("Horizontal.ThinProgressBar.TProgressbar", background=self.fg_idle)
-            except Exception:
-                self.style.configure("Horizontal.TProgressbar", background=self.fg_idle)
+        self.update_clock()
 
     def choose_signal(self):
         """Открывает диалог для выбора аудиофайла."""
@@ -698,48 +525,84 @@ class TransparentTimer:
         else:
             messagebox.showwarning("Ошибка", "Файл не найден!")
 
-    def update_timer(self):
-        """Обновляет таймер в отдельном потоке."""
-        while self.running and self.time_left >= -300:
-            self.update_label()
-            if self.time_left == 0 and not self.signal_played:
-                if self.sound_enabled and os.path.exists(self.signal_file):
-                    sound = pygame.mixer.Sound(self.signal_file)
-                    for _ in range(self.num_plays):
-                        sound.play()
-                        pygame.time.wait(int(sound.get_length() * 1000) + 100)
-                self.signal_played = True
-            time.sleep(1)
-            self.time_left -= 1
-        self.running = False
-        self.time_left = 0
-        self.initial_time = 0
-        self.root.after(0, self.update_clock)
+    def _play_alarm_sequence(self, generation):
+        """Звук в отдельном потоке, не задерживает обратный отсчёт."""
+        if not self.sound_enabled or not pygame.mixer.get_init() or not os.path.isfile(self.signal_file):
+            return
+        try:
+            sound = pygame.mixer.Sound(self.signal_file)
+            for _ in range(self.num_plays):
+                if generation != self._alarm_generation:
+                    break
+                channel = sound.play()
+                if channel is None:
+                    break
+                while channel.get_busy() and generation == self._alarm_generation:
+                    time.sleep(0.05)
+                if generation != self._alarm_generation:
+                    channel.stop()
+                    break
+                time.sleep(0.1)
+        except (pygame.error, OSError) as exc:
+            logger.warning("Audio error: %s", exc)
+
+    def _consume_snapshot(self, snap):
+        self.running = snap.state == "running"
+        self.paused = snap.state == "paused"
+        self._remaining_precise = snap.remaining
+        self.time_left = int(snap.remaining) if self.active_mode == "Секундомер" else snap.seconds
+        self.initial_time = snap.duration
+        self.signal_played = self.engine.signaled
+        if snap.finished:
+            self.stop_timer()
+            return
+        if snap.expired:
+            if self.active_mode == "Последовательность" and self.stage_queue:
+                paused = self.paused
+                name, duration = self.stage_queue.pop(0)
+                self.stage_label.config(text=name)
+                self._alarm_generation += 1
+                next_snap = self.engine.start(duration)
+                if paused:
+                    next_snap = self.engine.pause()
+                self._consume_snapshot(next_snap)
+            threading.Thread(
+                target=self._play_alarm_sequence,
+                args=(self._alarm_generation,), daemon=True
+            ).start()
+        if self.running or self.paused:
+            self._update_label_safe()
+
+    def _timer_tick(self):
+        try:
+            if self.running:
+                self._consume_snapshot(self.engine.tick())
+            elif not self.paused:
+                self.update_clock()
+        except Exception:
+            logger.exception("Timer tick failed")
+        finally:
+            if self.root.winfo_exists():
+                self.root.after(50 if self.running else 200, self._timer_tick)
 
     def update_label(self):
-        """Потокобезопасное обновление метки таймера."""
-        self.root.after(0, lambda: self._update_label_safe())
+        self._update_label_safe()
 
     def _update_label_safe(self):
-        """Обновляет метку времени и прогресс-бар в окне таймера."""
         minutes, seconds = divmod(abs(self.time_left), 60)
         sign = "-" if self.time_left < 0 else ""
-        color = self.fg_negative if self.time_left < 0 else self.fg_positive
-        self.timer_label.config(text=f"{sign}{minutes:02d}:{seconds:02d}", fg=color)
-        if hasattr(self, "progress_bar") and self.show_progress and self.initial_time > 0:
-            progress = (self.time_left / self.initial_time) * 100 if self.time_left > 0 else 0
-            self.progress_bar["value"] = progress
-            try:
-                self.style.configure("Horizontal.ThinProgressBar.TProgressbar", background=color)
-            except Exception:
-                self.style.configure("Horizontal.TProgressbar", background=color)
+        color = self._active_color()
+        if self.active_mode != "Секундомер" and self.running and self.blink_critical and 0 < self._remaining_precise <= self.critical_seconds and int(time.monotonic() * 2) % 2:
+            color = self.fg_idle
+        label = f"{sign}{minutes:02d}:{seconds:02d}"
+        if self.timer_label.cget("text") != label or self.timer_label.cget("fg") != color:
+            self.timer_label.config(text=label, fg=color)
+        self._draw_progress()
 
     def update_num_plays(self):
         """Обновляет количество воспроизведений звука."""
         try:
-            self.num_plays = int(self.num_plays_entry.get())
-            if self.num_plays < 0:
-                self.num_plays = 0
+            self.num_plays = max(0, min(100, int(self.num_plays_entry.get())))
         except ValueError:
             self.num_plays = 1
         self.num_plays_entry.delete(0, tk.END)
@@ -751,51 +614,19 @@ class TransparentTimer:
         self.sound_enabled = self.sound_var.get()
         self.save_settings()
 
-    def load_settings(self):
-        """Загружает настройки из settings.json."""
-        if os.path.exists(self.settings_path):
-            try:
-                with open(self.settings_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    self.signal_file = data.get("signal_file", self.signal_file)
-                    self.font_size = data.get("font_size", self.font_size)
-                    self.font_family = data.get("font_family", "Consolas")
-                    self.font_weight = data.get("font_weight", "bold")
-                    self.bg_color = data.get("bg_color", self.bg_color)
-                    self.opacity = data.get("opacity", self.opacity)
-                    self.fg_positive = data.get("fg_positive", "#00FF00")
-                    self.fg_negative = data.get("fg_negative", "#FF0000")
-                    self.fg_idle = data.get("fg_idle", "#808080")
-                    self.show_clock = data.get("show_clock", True)
-                    self.show_progress = data.get("show_progress", True)
-                    self.num_plays = data.get("num_plays", 1)
-                    self.sound_enabled = data.get("sound_enabled", True)
-                    self.theme_name = data.get("theme_name", "flatly")
-                    self.hide_timer = data.get("hide_timer", False)
-            except Exception:
-                pass
+    def report_callback_exception(self, exc_type, value, traceback):
+        logger.error("Tk callback failed", exc_info=(exc_type, value, traceback))
 
-    def save_settings(self):
-        """Сохраняет настройки в settings.json."""
-        data = {
-            "signal_file": self.signal_file,
-            "font_size": self.font_size,
-            "font_family": self.font_family,
-            "font_weight": self.font_weight,
-            "bg_color": self.bg_color,
-            "opacity": self.opacity,
-            "fg_positive": self.fg_positive,
-            "fg_negative": self.fg_negative,
-            "fg_idle": self.fg_idle,
-            "show_clock": self.show_clock,
-            "show_progress": self.show_progress,
-            "num_plays": self.num_plays,
-            "sound_enabled": self.sound_enabled,
-            "theme_name": self.theme_name,
-            "hide_timer": self.hide_timer,
-        }
-        with open(self.settings_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+    def close(self):
+        self._alarm_generation += 1
+        if self.hotkey_service:
+            self.hotkey_service.close()
+        if hasattr(self, "tray"):
+            self.tray.close()
+        if self._save_job is not None:
+            self.root.after_cancel(self._save_job)
+        self._flush_settings()
+        self.root.destroy()
 
     def load_position(self):
         """Загружает позицию таймера из position.json."""
@@ -812,103 +643,31 @@ class TransparentTimer:
             x = self.timer_window.winfo_x()
             y = self.timer_window.winfo_y()
             data = {"x": x, "y": y}
+            self.timer_pos = data
             with open(self.position_path, "w", encoding="utf-8") as f:
                 json.dump(data, f)
         except Exception:
             pass
 
-    def reset_timer_position(self):
-        """Сбрасывает позицию окна таймера в центр экрана."""
-        screen_w = self.timer_window.winfo_screenwidth()
-        screen_h = self.timer_window.winfo_screenheight()
-        x = screen_w // 2 - 150
-        y = screen_h // 2 - 40
-        self.timer_window.geometry(f"300x80+{x}+{y}")
-        self.timer_pos = {"x": x, "y": y}
-        self.save_position()
-
-    def load_presets(self):
-        """Загружает пресеты из presets.json или использует дефолтные."""
-        if os.path.exists(PRESETS_PATH):
-            try:
-                with open(PRESETS_PATH, "r", encoding="utf-8") as f:
-                    self.presets = json.load(f)
-            except Exception:
-                self.presets = self.get_default_presets()
-        else:
-            self.presets = self.get_default_presets()
-
-    def save_presets(self):
-        """Сохраняет пресеты в presets.json."""
-        with open(PRESETS_PATH, "w", encoding="utf-8") as f:
-            json.dump(self.presets, f, indent=2, ensure_ascii=False)
-
-    def get_default_presets(self):
-        """Возвращает стандартные пресеты."""
-        return {
-        }
-
-    def apply_preset(self, event=None):
-        """Применяет выбранный пресet."""
-        preset_name = self.preset_var.get()
-        if preset_name in self.presets:
-            preset = self.presets[preset_name]
-            self.minutes_entry.delete(0, tk.END)
-            self.minutes_entry.insert(0, str(preset.get("minutes", 1)))
-            self.seconds_entry.delete(0, tk.END)
-            self.seconds_entry.insert(0, str(preset.get("seconds", 0)))
-            self.font_scale.set(preset.get("font_size", 33))
-            self.opacity_scale.set(preset.get("opacity", 0.8))
-            self.bg_var.set("Белый" if preset.get("bg_color", "white") == "white" else "Чёрный")
-            self.num_plays_entry.delete(0, tk.END)
-            self.num_plays_entry.insert(0, str(preset.get("num_plays", 1)))
-            self.sound_var.set(preset.get("sound_enabled", True))
-            self.apply_settings()
-
-    def save_new_preset(self):
-        """Сохраняет новый пресет."""
-        name = simpledialog.askstring("Сохранить пресет", "Введите имя пресета:")
-        if name:
-            preset = {
-                "minutes": int(self.minutes_entry.get() or 0),
-                "seconds": int(self.seconds_entry.get() or 0),
-                "font_size": self.font_size,
-                "opacity": self.opacity,
-                "bg_color": self.bg_color,
-                "num_plays": self.num_plays,
-                "sound_enabled": self.sound_enabled
-            }
-            self.presets[name] = preset
-            self.save_presets()
-            self.update_preset_menu()
-
-    def delete_preset(self):
-        """Удаляет выбранный пресет."""
-        preset_name = self.preset_var.get()
-        if preset_name in self.presets:
-            del self.presets[preset_name]
-            self.save_presets()
-            self.update_preset_menu()
-
-    def update_preset_menu(self):
-        """Обновляет выпадающее меню пресетов."""
-        self.preset_combo['values'] = list(self.presets.keys())
-        if self.presets:
-            self.preset_var.set(list(self.presets.keys())[0])
-        else:
-            self.preset_var.set("")
-
     def show_info(self):
-        """Показывает окно с информацией о приложении."""
-        try:
-            import requests
-            GITHUB_REPO = "https://github.com/kostenkodm/countdown_timer"
-            RAW_VERSION_URL = f"{GITHUB_REPO}/raw/main/version.json"
-            r = requests.get(RAW_VERSION_URL, timeout=5)
-            latest_version = r.json().get("version", "неизвестно") if r.status_code == 200 else "неизвестно"
-        except Exception:
-            latest_version = "неизвестно"
-        InfoDialog(self.root, current_version=VERSION, latest_version=latest_version)
+        result = queue.Queue()
+        dialog = InfoDialog(self.root, current_version=VERSION, latest_version="проверка...")
+        def worker():
+            try:
+                result.put(updater.remote_version())
+            except Exception:
+                result.put("неизвестно")
+        def poll():
+            if not dialog.winfo_exists():
+                return
+            try:
+                value = result.get_nowait()
+            except queue.Empty:
+                dialog.after(100, poll)
+                return
+            dialog.winfo_children()[-1].config(text=f"Доступная версия: {value}")
+        threading.Thread(target=worker, daemon=True).start()
+        dialog.after(100, poll)
 
 if __name__ == "__main__":
     """Запускает приложение."""
