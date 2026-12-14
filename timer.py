@@ -89,11 +89,11 @@ def check_for_updates(parent):
 
     def download():
         try:
-            path = updater.download_installer(lambda n, t: messages.put(("progress", (n, t))), cancelled)
+            path, verified = updater.download_installer(lambda n, t: messages.put(("progress", (n, t))), cancelled)
             if cancelled.is_set():
                 shutil.rmtree(path.parent, ignore_errors=True)
             else:
-                messages.put(("ready", path))
+                messages.put(("ready", (path, verified)))
         except InterruptedError:
             pass
         except Exception as exc:
@@ -126,10 +126,16 @@ def check_for_updates(parent):
                     else:
                         status.set(f"Загружено: {received / 1048576:.1f} МБ")
                 elif event == "ready":
+                    path, verified = value
                     progress.set(100)
+                    if not verified and not messagebox.askyesno("Контрольная сумма", "В этом релизе нет SHA-256. Продолжить установку?", parent=win):
+                        shutil.rmtree(path.parent, ignore_errors=True)
+                        status.set("Установка отменена.")
+                        action.config(state="normal")
+                        continue
                     status.set("Запуск установщика...")
                     try:
-                        updater.launch_installer(value)
+                        updater.launch_installer(path)
                     except OSError as exc:
                         logger.exception("Installer launch failed")
                         status.set(f"Ошибка запуска: {exc}")
