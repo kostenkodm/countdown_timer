@@ -5,6 +5,7 @@ from ttkbootstrap.constants import *
 import tkinter.font as tkfont
 import time, os, sys, json, hashlib, requests, zipfile, io, subprocess, threading, shutil, tempfile
 import pygame
+import math
 
 # Инициализация Pygame для воспроизведения звука
 pygame.mixer.init()
@@ -171,7 +172,15 @@ class TransparentTimer:
         self.position_path = os.path.join(CONFIG_DIR, "position.json")
         self.show_clock = True
         self.show_progress = True
-        self.hide_timer = False  # Новая переменная для скрытия таймера
+        self.hide_timer = False
+        self.paused = False
+        self._deadline = None
+        self._remaining_precise = 0.0
+        self._alarm_generation = 0
+        self.progress_width = 300
+        self.progress_thickness = 8
+        self.progress_opacity = 0.8
+        self.progress_pos = None
 
         # Инициализация переменных
         self.time_left = 0
@@ -212,11 +221,13 @@ class TransparentTimer:
             self.root.style.theme_use(self.theme_name)
             self.update_title_bar_color()
         self.load_position()
+        self.load_progress_position()
         self.load_presets()
         self.create_main_window()
         self.create_timer_window()
         self.apply_settings()
         self.update_clock()
+        self.root.after(50, self._timer_tick)
 
         # Привязка перемещения только к фрейму, исключая слайдеры и поля ввода
         self.root.bind("<ButtonPress-1>", self.start_move)
@@ -290,7 +301,7 @@ class TransparentTimer:
         """Открывает модальное окно для выбора темы, шрифта и цветов."""
         theme_win = tk.Toplevel(self.root)
         theme_win.title("Настройки темы и шрифта")
-        theme_win.geometry("300x360")
+        theme_win.geometry("370x525")
         theme_win.resizable(False, False)
         theme_win.attributes("-topmost", True)
         theme_win.grab_set()
@@ -338,6 +349,23 @@ class TransparentTimer:
         idle_frame.pack(fill="x", pady=2)
         ttk.Button(idle_frame, text="Часы", command=lambda: self.choose_color("idle")).pack(side="left", fill="x", expand=True)
         ttk.Button(idle_frame, text="Сброс", command=lambda: self.reset_color("idle"), style="secondary.TButton", width=8).pack(side="right")
+
+        progress_options = ttk.Labelframe(theme_win, text="Полоска прогресса", padding=8)
+        progress_options.pack(fill="x", padx=10, pady=(12, 4))
+        options = [
+            ("Ширина, px", "progress_width", 120, 800),
+            ("Высота, px", "progress_thickness", 4, 24),
+            ("Прозрачность", "progress_opacity", 0.1, 1.0),
+        ]
+        for row, (label, key, minimum, maximum) in enumerate(options):
+            ttk.Label(progress_options, text=label).grid(row=row, column=0, sticky="w", pady=3)
+            scale = ttk.Scale(
+                progress_options, from_=minimum, to=maximum,
+                command=lambda v, name=key: self.set_progress_option(name, v)
+            )
+            scale.set(getattr(self, key))
+            scale.grid(row=row, column=1, sticky="ew", padx=6, pady=3)
+        progress_options.columnconfigure(1, weight=1)
 
     def choose_color(self, color_type):
         """Открывает диалог выбора цвета для текста таймера."""
@@ -392,22 +420,16 @@ class TransparentTimer:
         ttk.Button(dialog, text="Применить", command=apply_font).pack(pady=10)
 
     def change_theme(self, new_theme):
-        """Меняет тему на лету и сохраняет, обновляя цвет заголовка."""
+        """Смена темы с перерисовкой независимой полоски."""
         self.theme_name = new_theme
         try:
             self.root.style.theme_use(self.theme_name)
-            if hasattr(self, "progress_bar"):
-                color = self.fg_positive if self.time_left > 0 else self.fg_negative if self.time_left < 0 else self.fg_idle
-                try:
-                    self.style.configure("Horizontal.ThinProgressBar.TProgressbar", background=color)
-                except Exception:
-                    self.style.configure("Horizontal.TProgressbar", background=color)
-            self.update_title_bar_color()
         except Exception:
             self.theme_name = "flatly"
             self.root.style.theme_use(self.theme_name)
-            self.update_title_bar_color()
+        self.update_title_bar_color()
         self.apply_settings()
+        self._draw_progress()
         self.save_settings()
 
     def change_font(self, new_font, new_weight):
@@ -415,15 +437,6 @@ class TransparentTimer:
         self.font_family = new_font
         self.font_weight = new_weight
         self.apply_settings()
-        self.save_settings()
-
-    def toggle_progress_bar(self):
-        """Включает/выключает прогресс-бар."""
-        self.show_progress = self.progress_var.get()
-        if self.show_progress:
-            self.progress_bar.pack(fill="x", padx=5, pady=2)
-        else:
-            self.progress_bar.pack_forget()
         self.save_settings()
 
     def create_main_window(self):
@@ -495,7 +508,8 @@ class TransparentTimer:
         # Блок кнопок
         button_frame = ttk.Frame(main_frame, padding=5)
         button_frame.pack(fill="x", pady=5)
-        ttk.Button(button_frame, text="Старт", command=self.start_timer, width=13, style="success.TButton").pack(side="left", padx=3)
+        self.start_button = ttk.Button(button_frame, text="Старт", command=self.start_timer, width=13, style="success.TButton")
+        self.start_button.pack(side="left", padx=3)
         ttk.Button(button_frame, text="Стоп", command=self.stop_timer, width=13).pack(side="left", padx=3)
         ttk.Button(button_frame, text="Сброс поз.", command=self.reset_timer_position, width=12, style="danger.TButton").pack(side="left", padx=3)
 
@@ -512,55 +526,128 @@ class TransparentTimer:
 
 
     def create_timer_window(self):
-        """Создаёт прозрачное окно таймера с прогресс-баром."""
+        """Часы и полоска в независимых окнах."""
         self.timer_window = tk.Toplevel(self.root)
         self.timer_window.overrideredirect(True)
         self.timer_window.attributes("-topmost", True)
         self.timer_window.attributes("-alpha", self.opacity)
-
         if self.timer_pos:
-            self.timer_window.geometry(f"300x80+{self.timer_pos['x']}+{self.timer_pos['y']}")
+            x, y = int(self.timer_pos["x"]), int(self.timer_pos["y"])
         else:
-            screen_w = self.timer_window.winfo_screenwidth()
-            screen_h = self.timer_window.winfo_screenheight()
-            x = screen_w // 2 - 150
-            y = screen_h // 2 - 40
-            self.timer_window.geometry(f"300x80+{x}+{y}")
-
+            x = self.timer_window.winfo_screenwidth() // 2 - 150
+            y = self.timer_window.winfo_screenheight() // 2 - 40
+        self.timer_window.geometry(f"300x80{x:+d}{y:+d}")
         self.timer_label = tk.Label(
-            self.timer_window,
-            text="00:00",
+            self.timer_window, text="00:00",
             font=(self.font_family, self.font_size, self.font_weight),
-            fg=self.fg_positive,
-            bg=self.bg_color,
+            fg=self.fg_positive, bg=self.bg_color
         )
         self.timer_label.pack(expand=True, fill="both")
-
-        try:
-            self.progress_bar = ttk.Progressbar(
-                self.timer_window,
-                orient=tk.HORIZONTAL,
-                length=300,
-                mode="determinate",
-                style="Horizontal.ThinProgressBar.TProgressbar"
-            )
-        except Exception:
-            self.progress_bar = ttk.Progressbar(
-                self.timer_window,
-                orient=tk.HORIZONTAL,
-                length=300,
-                mode="determinate",
-                style="Horizontal.TProgressbar"
-            )
-        if self.show_progress:
-            self.progress_bar.pack(fill="x", padx=5, pady=2)
-
         self.timer_window.attributes("-transparentcolor", self.bg_color)
-
         self.timer_label.bind("<ButtonPress-1>", self.start_move_timer)
         self.timer_label.bind("<B1-Motion>", self.do_move_timer)
         self.timer_label.bind("<ButtonRelease-1>", lambda e: self.save_position())
-        self.toggle_timer_visibility()  # Применяем начальное состояние видимости
+        self.create_progress_window()
+        self.toggle_timer_visibility()
+
+    def create_progress_window(self):
+        """Отдельное прозрачное окно с возможностью перетаскивания."""
+        self.progress_window = tk.Toplevel(self.root)
+        self.progress_window.withdraw()
+        self.progress_window.overrideredirect(True)
+        self.progress_window.attributes("-topmost", True)
+        self.progress_window.attributes("-alpha", self.progress_opacity)
+        self.progress_window.configure(bg=self.bg_color)
+        if self.progress_pos:
+            x, y = int(self.progress_pos["x"]), int(self.progress_pos["y"])
+        else:
+            x = self.timer_window.winfo_screenwidth() // 2 - self.progress_width // 2
+            y = self.timer_window.winfo_screenheight() // 2 + 52
+        h = max(22, self.progress_thickness + 12)
+        self.progress_window.geometry(f"{self.progress_width}x{h}{x:+d}{y:+d}")
+        self.progress_canvas = tk.Canvas(
+            self.progress_window, width=self.progress_width, height=h,
+            bg=self.bg_color, bd=0, highlightthickness=0
+        )
+        self.progress_canvas.pack(fill="both", expand=True)
+        self.progress_canvas.bind("<ButtonPress-1>", self.start_move_progress)
+        self.progress_canvas.bind("<B1-Motion>", self.do_move_progress)
+        self.progress_canvas.bind("<ButtonRelease-1>", self.save_progress_position)
+        self.progress_window.attributes("-transparentcolor", self.bg_color)
+        self._draw_progress()
+
+    def start_move_progress(self, event):
+        self._progress_drag_x = event.x_root - self.progress_window.winfo_x()
+        self._progress_drag_y = event.y_root - self.progress_window.winfo_y()
+
+    def do_move_progress(self, event):
+        x = event.x_root - self._progress_drag_x
+        y = event.y_root - self._progress_drag_y
+        self.progress_window.geometry(f"{x:+d}{y:+d}")
+
+    def load_progress_position(self):
+        self.progress_position_path = os.path.join(CONFIG_DIR, "progress_position.json")
+        try:
+            with open(self.progress_position_path, "r", encoding="utf-8") as file:
+                p = json.load(file)
+            self.progress_pos = {"x": int(p["x"]), "y": int(p["y"])}
+        except (OSError, TypeError, ValueError, KeyError):
+            self.progress_pos = None
+
+    def save_progress_position(self, event=None):
+        self.progress_pos = {
+            "x": self.progress_window.winfo_x(),
+            "y": self.progress_window.winfo_y()
+        }
+        try:
+            with open(self.progress_position_path, "w", encoding="utf-8") as file:
+                json.dump(self.progress_pos, file)
+        except OSError:
+            pass
+
+    def set_progress_option(self, key, value):
+        if key == "progress_opacity":
+            self.progress_opacity = max(0.1, min(1.0, float(value)))
+            self.progress_window.attributes("-alpha", self.progress_opacity)
+        else:
+            minimum, maximum = (120, 800) if key == "progress_width" else (4, 24)
+            setattr(self, key, max(minimum, min(maximum, int(float(value)))))
+            x, y = self.progress_window.winfo_x(), self.progress_window.winfo_y()
+            h = max(22, self.progress_thickness + 12)
+            self.progress_window.geometry(f"{self.progress_width}x{h}{x:+d}{y:+d}")
+            self.progress_canvas.configure(width=self.progress_width, height=h)
+            self._draw_progress()
+        self.save_settings()
+
+    def _sync_progress_visibility(self):
+        visible = self.show_progress and (self.running or self.paused)
+        if visible and self.progress_window.state() == "withdrawn":
+            self.progress_window.deiconify()
+            self.progress_window.lift()
+        elif not visible and self.progress_window.state() != "withdrawn":
+            self.progress_window.withdraw()
+
+    def _draw_progress(self):
+        if not hasattr(self, "progress_canvas"):
+            return
+        self.progress_canvas.delete("all")
+        w = self.progress_width
+        h = max(22, self.progress_thickness + 12)
+        top = (h - self.progress_thickness) // 2
+        bottom = top + self.progress_thickness
+        dark = self.theme_name in ("darkly", "cyborg", "solar", "superhero", "vapor")
+        track = "#414650" if dark else "#CED4DA"
+        self.progress_canvas.create_rectangle(0, top, w, bottom, fill=track, outline="")
+        if self._remaining_precise < 0:
+            value = min(1.0, -self._remaining_precise / 300.0)
+            color = self.fg_negative
+        else:
+            value = min(1.0, max(0.0, self._remaining_precise / max(1, self.initial_time)))
+            color = getattr(self.style.colors, "primary", self.fg_positive)
+        if value > 0:
+            self.progress_canvas.create_rectangle(
+                0, top, max(1, w * value), bottom, fill=color, outline=""
+            )
 
     def start_move_timer(self, event):
         """Начинает перемещение окна таймера."""
@@ -580,104 +667,115 @@ class TransparentTimer:
         self.update_clock()
 
     def toggle_progress_bar(self):
-        """Включает/выключает прогресс-бар."""
         self.show_progress = self.progress_var.get()
-        if self.show_progress:
-            self.progress_bar.pack(fill="x", padx=5, pady=2)
-        else:
-            self.progress_bar.pack_forget()
+        self._sync_progress_visibility()
         self.save_settings()
 
     def toggle_timer_visibility(self):
-        """Включает/выключает видимость окна таймера."""
         self.hide_timer = self.hide_timer_var.get()
-        if self.hide_timer and not self.running and self.time_left == 0:
-            self.timer_window.withdraw()
-        else:
-            self.timer_window.deiconify()
+        self._refresh_timer_visibility()
         self.save_settings()
 
+    def _refresh_timer_visibility(self):
+        idle = not self.running and not self.paused and self.time_left == 0
+        hide = self.hide_timer and idle
+        if hide and self.timer_window.state() != "withdrawn":
+            self.timer_window.withdraw()
+        elif not hide and self.timer_window.state() == "withdrawn":
+            self.timer_window.deiconify()
+
     def update_clock(self):
-        """Обновляет часы в окне таймера, если он не активен."""
-        if not self.running and self.time_left == 0:
-            if self.show_clock:
-                now = time.strftime("%H:%M:%S")
-                self.timer_label.config(text=now, fg=self.fg_idle)
-            else:
-                self.timer_label.config(text="00:00", fg=self.fg_idle)
-            if hasattr(self, "progress_bar") and self.show_progress:
-                self.progress_bar["value"] = 0
-                try:
-                    self.style.configure("Horizontal.ThinProgressBar.TProgressbar", background=self.fg_idle)
-                except Exception:
-                    self.style.configure("Horizontal.TProgressbar", background=self.fg_idle)
-            self.toggle_timer_visibility()
-        self.root.after(1000, self.update_clock)
+        """Одна отрисовка состояния покоя, без дополнительных таймеров."""
+        if self.running or self.paused:
+            return
+        text = time.strftime("%H:%M:%S") if self.show_clock else "00:00"
+        if self.timer_label.cget("text") != text or self.timer_label.cget("fg") != self.fg_idle:
+            self.timer_label.config(text=text, fg=self.fg_idle)
+        self._refresh_timer_visibility()
+        self._sync_progress_visibility()
 
     def apply_settings(self):
-        """Применяет настройки (шрифт, прозрачность, цвет фона, цвета текста)."""
         if not hasattr(self, "timer_window"):
             return
         self.font_size = int(self.font_scale.get())
         self.opacity = float(self.opacity_scale.get())
         self.bg_color = "white" if self.bg_var.get() == "Белый" else "black"
         self.timer_window.attributes("-alpha", self.opacity)
-        self.timer_window.config(bg=self.bg_color)
-        color = self.fg_positive if self.time_left > 0 else self.fg_negative if self.time_left < 0 else self.fg_idle
+        self.timer_window.configure(bg=self.bg_color)
+        color = self.fg_negative if self.time_left < 0 else (
+            self.fg_idle if not self.running and not self.paused else self.fg_positive
+        )
         self.timer_label.config(
-            bg=self.bg_color,
-            font=(self.font_family, self.font_size, self.font_weight),
+            bg=self.bg_color, font=(self.font_family, self.font_size, self.font_weight),
             fg=color
         )
-        if hasattr(self, "progress_bar"):
-            try:
-                self.style.configure("Horizontal.ThinProgressBar.TProgressbar", background=color)
-            except Exception:
-                self.style.configure("Horizontal.TProgressbar", background=color)
         self.timer_window.attributes("-transparentcolor", self.bg_color)
-        self.font_value_label.config(text=str(self.font_size))
-        self.opacity_value_label.config(text=f"{self.opacity:.2f}")
+        if hasattr(self, "progress_window"):
+            self.progress_window.configure(bg=self.bg_color)
+            self.progress_canvas.configure(bg=self.bg_color)
+            self.progress_window.attributes("-transparentcolor", self.bg_color)
+            self.progress_window.attributes("-alpha", self.progress_opacity)
+            self._draw_progress()
+        self.font_value_label.configure(text=str(self.font_size))
+        self.opacity_value_label.configure(text=f"{self.opacity:.2f}")
         self.save_settings()
 
     def start_timer(self):
-        """Запускает таймер."""
-        try:
-            minutes = int(self.minutes_entry.get())
-            seconds = int(self.seconds_entry.get())
-            self.time_left = minutes * 60 + seconds
-            self.initial_time = self.time_left
-            self.update_num_plays()
-        except ValueError:
+        """Старт -> Пауза -> Продолжить. Никаких новых потоков отсчёта."""
+        if self.running:
+            self.pause_timer()
             return
-        self.signal_played = False
-        if not self.running:
+        if self.paused:
+            self.paused = False
             self.running = True
-            self.timer_window.deiconify()  # Показываем окно при старте
-            threading.Thread(target=self.update_timer, daemon=True).start()
+            self._deadline = time.monotonic() + self._remaining_precise
+        else:
+            try:
+                duration = int(self.minutes_entry.get()) * 60 + int(self.seconds_entry.get())
+            except ValueError:
+                messagebox.showwarning("Время", "Укажите числовые значения минут и секунд.")
+                return
+            if duration <= 0:
+                messagebox.showwarning("Время", "Время должно быть больше нуля.")
+                return
+            self.update_num_plays()
+            self._alarm_generation += 1
+            self.initial_time = duration
+            self.time_left = duration
+            self._remaining_precise = float(duration)
+            self._deadline = time.monotonic() + duration
+            self.signal_played = False
+            self.running = True
+        self.start_button.config(text="Пауза")
+        self.timer_window.deiconify()
+        self._sync_progress_visibility()
+        self._update_label_safe()
 
     def pause_timer(self):
-        """Приостанавливает таймер."""
+        if not self.running:
+            return
+        self._remaining_precise = self._deadline - time.monotonic()
+        self.time_left = math.ceil(self._remaining_precise)
         self.running = False
+        self.paused = True
+        self.start_button.config(text="Продолжить")
+        self._update_label_safe()
 
     def stop_timer(self):
-        """Останавливает таймер и сбрасывает время."""
         self.running = False
+        self.paused = False
+        self._deadline = None
+        self._alarm_generation += 1
+        self._remaining_precise = 0.0
         self.time_left = 0
         self.initial_time = 0
         self.signal_played = False
-        self.update_label()
+        self.start_button.config(text="Старт")
+        self._sync_progress_visibility()
         self.show_current_time()
 
     def show_current_time(self):
-        """Показывает текущее время в окне таймера."""
-        now = time.strftime("%H:%M:%S")
-        self.timer_label.config(text=now, fg=self.fg_idle)
-        if hasattr(self, "progress_bar") and self.show_progress:
-            self.progress_bar["value"] = 0
-            try:
-                self.style.configure("Horizontal.ThinProgressBar.TProgressbar", background=self.fg_idle)
-            except Exception:
-                self.style.configure("Horizontal.TProgressbar", background=self.fg_idle)
+        self.update_clock()
 
     def choose_signal(self):
         """Открывает диалог для выбора аудиофайла."""
@@ -698,41 +796,58 @@ class TransparentTimer:
         else:
             messagebox.showwarning("Ошибка", "Файл не найден!")
 
-    def update_timer(self):
-        """Обновляет таймер в отдельном потоке."""
-        while self.running and self.time_left >= -300:
-            self.update_label()
-            if self.time_left == 0 and not self.signal_played:
-                if self.sound_enabled and os.path.exists(self.signal_file):
-                    sound = pygame.mixer.Sound(self.signal_file)
-                    for _ in range(self.num_plays):
-                        sound.play()
-                        pygame.time.wait(int(sound.get_length() * 1000) + 100)
-                self.signal_played = True
-            time.sleep(1)
-            self.time_left -= 1
-        self.running = False
-        self.time_left = 0
-        self.initial_time = 0
-        self.root.after(0, self.update_clock)
+    def _play_alarm_sequence(self, generation):
+        """Звук в отдельном потоке, не задерживает обратный отсчёт."""
+        if not self.sound_enabled or not os.path.isfile(self.signal_file):
+            return
+        try:
+            sound = pygame.mixer.Sound(self.signal_file)
+            for _ in range(self.num_plays):
+                if generation != self._alarm_generation:
+                    break
+                channel = sound.play()
+                if channel is None:
+                    break
+                while channel.get_busy() and generation == self._alarm_generation:
+                    time.sleep(0.05)
+                if generation != self._alarm_generation:
+                    channel.stop()
+                    break
+                time.sleep(0.1)
+        except (pygame.error, OSError) as exc:
+            print(f"Ошибка звука: {exc}")
+
+    def _timer_tick(self):
+        """Один цикл Tk after(50), основан на монотонном времени."""
+        if self.running:
+            remaining = self._deadline - time.monotonic()
+            if remaining <= -300:
+                self.stop_timer()
+            else:
+                self._remaining_precise = remaining
+                self.time_left = math.ceil(remaining)
+                if remaining <= 0 and not self.signal_played:
+                    self.signal_played = True
+                    generation = self._alarm_generation
+                    threading.Thread(
+                        target=self._play_alarm_sequence, args=(generation,), daemon=True
+                    ).start()
+                self._update_label_safe()
+        elif not self.paused:
+            self.update_clock()
+        self.root.after(50, self._timer_tick)
 
     def update_label(self):
-        """Потокобезопасное обновление метки таймера."""
-        self.root.after(0, lambda: self._update_label_safe())
+        self._update_label_safe()
 
     def _update_label_safe(self):
-        """Обновляет метку времени и прогресс-бар в окне таймера."""
         minutes, seconds = divmod(abs(self.time_left), 60)
         sign = "-" if self.time_left < 0 else ""
-        color = self.fg_negative if self.time_left < 0 else self.fg_positive
-        self.timer_label.config(text=f"{sign}{minutes:02d}:{seconds:02d}", fg=color)
-        if hasattr(self, "progress_bar") and self.show_progress and self.initial_time > 0:
-            progress = (self.time_left / self.initial_time) * 100 if self.time_left > 0 else 0
-            self.progress_bar["value"] = progress
-            try:
-                self.style.configure("Horizontal.ThinProgressBar.TProgressbar", background=color)
-            except Exception:
-                self.style.configure("Horizontal.TProgressbar", background=color)
+        color = self.fg_negative if self._remaining_precise < 0 else self.fg_positive
+        label = f"{sign}{minutes:02d}:{seconds:02d}"
+        if self.timer_label.cget("text") != label or self.timer_label.cget("fg") != color:
+            self.timer_label.config(text=label, fg=color)
+        self._draw_progress()
 
     def update_num_plays(self):
         """Обновляет количество воспроизведений звука."""
@@ -768,6 +883,9 @@ class TransparentTimer:
                     self.fg_idle = data.get("fg_idle", "#808080")
                     self.show_clock = data.get("show_clock", True)
                     self.show_progress = data.get("show_progress", True)
+                    self.progress_width = max(120, min(800, int(data.get("progress_width", 300))))
+                    self.progress_thickness = max(4, min(24, int(data.get("progress_thickness", 8))))
+                    self.progress_opacity = max(0.1, min(1.0, float(data.get("progress_opacity", 0.8))))
                     self.num_plays = data.get("num_plays", 1)
                     self.sound_enabled = data.get("sound_enabled", True)
                     self.theme_name = data.get("theme_name", "flatly")
@@ -789,6 +907,9 @@ class TransparentTimer:
             "fg_idle": self.fg_idle,
             "show_clock": self.show_clock,
             "show_progress": self.show_progress,
+            "progress_width": self.progress_width,
+            "progress_thickness": self.progress_thickness,
+            "progress_opacity": self.progress_opacity,
             "num_plays": self.num_plays,
             "sound_enabled": self.sound_enabled,
             "theme_name": self.theme_name,
