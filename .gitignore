@@ -5,3 +5,12 @@ timer.spec
 clock.ico
 position.json
 settings.json
+
+# Local build outputs
+.venv/
+build/
+dist/
+*.spec
+__pycache__/
+*.py[cod]
+.ruff_cache/
