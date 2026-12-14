@@ -10,6 +10,7 @@ from core.engine import Countdown
 from core import updater
 from core.audio import ensure_default_alarm
 from core import windows, hotkeys
+from core.tray import Tray
 import queue
 import logging
 from logging.handlers import RotatingFileHandler
@@ -254,6 +255,8 @@ class TransparentTimer:
         self.root.bind("<ButtonRelease-1>", self.stop_move)
         self.root.report_callback_exception = self.report_callback_exception
         self._start_hotkeys()
+        self.tray = Tray(os.path.join(BASE_DIR, 'clock.ico'), self.hotkey_events)
+        self.tray.start()
         self.root.after(100, self._poll_hotkeys)
 
     def create_custom_title_bar(self):
@@ -281,6 +284,17 @@ class TransparentTimer:
         self.close_button = tk.Button(self.title_bar, text="✕", command=self.close, bg="#F0F0F0", fg="#FF0000", font=("Segoe UI", 10), bd=0, padx=5, pady=2)
         self.close_button.pack(side="right", padx=5)
         ttk.Button(self.title_bar, text="Клавиши", command=self.open_hotkey_settings, style="secondary.TButton").pack(side="left", padx=3)
+        ttk.Button(self.title_bar, text="−", command=self.hide_panel, width=2).pack(side="right", padx=2)
+
+    def hide_panel(self):
+        if not self.tray.ready.is_set():
+            messagebox.showwarning("Трей", "Значок в системном трее недоступен.")
+            return
+        self.root.withdraw()
+
+    def show_panel(self):
+        self.root.deiconify()
+        self.root.lift()
 
     def _start_hotkeys(self):
         if self.hotkey_service:
@@ -296,6 +310,8 @@ class TransparentTimer:
             "subtract": lambda: self.adjust_time(-60),
             "visibility": self.toggle_overlays,
             "unlock": self.unlock_overlays,
+            "show_panel": self.show_panel,
+            "exit": self.close,
         }
         try:
             while True:
@@ -304,6 +320,8 @@ class TransparentTimer:
                     logger.warning("%s", value)
                 elif value in actions:
                     actions[value]()
+                    if value == "exit":
+                        return
         except queue.Empty:
             pass
         self.root.after(100, self._poll_hotkeys)
@@ -378,7 +396,7 @@ class TransparentTimer:
         """Начинает перемещение окна, если клик не на слайдере или поле ввода."""
         # Проверяем, не кликнули ли на слайдеры или поля ввода
         widget = self.root.winfo_containing(event.x_root, event.y_root)
-        if widget not in [self.font_scale, self.opacity_scale, self.minutes_entry, self.seconds_entry, self.num_plays_entry]:
+        if widget in (self.title_bar, self.title_label):
             self._drag_x = event.x
             self._drag_y = event.y
 
@@ -1021,6 +1039,8 @@ class TransparentTimer:
         self._alarm_generation += 1
         if self.hotkey_service:
             self.hotkey_service.close()
+        if hasattr(self, "tray"):
+            self.tray.close()
         if self._save_job is not None:
             self.root.after_cancel(self._save_job)
         self._flush_settings()
