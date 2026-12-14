@@ -191,6 +191,19 @@ class TransparentTimer:
         self.progress_width = 300
         self.progress_thickness = 8
         self.progress_opacity = 0.8
+        self.progress_vertical = False
+        self.progress_reverse = False
+        self.progress_ticks = False
+        self.progress_track = True
+        self.progress_rounded = False
+        self.progress_smooth = True
+        self.warning_enabled = True
+        self.warning_seconds = 60
+        self.critical_seconds = 10
+        self.overtime_seconds = 300
+        self.fg_warning = '#FFD000'
+        self.fg_critical = '#FF8C00'
+        self.blink_critical = False
         self.progress_pos = None
         self.hotkey_bindings = hotkeys.DEFAULTS.copy()
         self.hotkey_events = queue.Queue()
@@ -231,6 +244,7 @@ class TransparentTimer:
 
         # Загрузка настроек
         self.load_settings()
+        self.engine.overtime = self.overtime_seconds
         if not os.path.isfile(self.signal_file):
             self.signal_file = self.default_alarm
         try:
@@ -499,6 +513,52 @@ class TransparentTimer:
             scale.set(getattr(self, key))
             scale.grid(row=row, column=1, sticky="ew", padx=6, pady=3)
         progress_options.columnconfigure(1, weight=1)
+        ttk.Button(theme_win, text="Расширенные параметры", command=lambda: self.open_advanced_visual(theme_win)).pack(pady=6)
+
+    def open_advanced_visual(self, parent):
+        dialog = tk.Toplevel(parent)
+        dialog.title("Расширенные параметры")
+        dialog.attributes("-topmost", True)
+        dialog.grab_set()
+        flags = {"progress_vertical": "Вертикальная полоска", "progress_reverse": "Обратное направление", "progress_ticks": "Деления 25 / 50 / 75%", "progress_track": "Показывать фон полоски", "progress_rounded": "Скруглённые концы", "progress_smooth": "Плавная анимация", "warning_enabled": "Цветовые пороги", "blink_critical": "Мигание на критическом пороге"}
+        variables = {}
+        for row, (key, label) in enumerate(flags.items()):
+            variables[key] = tk.BooleanVar(value=getattr(self, key))
+            ttk.Checkbutton(dialog, text=label, variable=variables[key]).grid(row=row, column=0, columnspan=2, sticky="w", padx=12, pady=2)
+        numbers = {"warning_seconds": "Предупреждение, сек", "critical_seconds": "Критический порог, сек", "overtime_seconds": "Превышение, сек"}
+        entries = {}
+        for row, (key, label) in enumerate(numbers.items(), len(flags)):
+            ttk.Label(dialog, text=label).grid(row=row, column=0, padx=12, pady=3, sticky="w")
+            entries[key] = tk.StringVar(value=str(getattr(self, key)))
+            ttk.Entry(dialog, textvariable=entries[key], width=10).grid(row=row, column=1, padx=12, pady=3)
+        colors = {"fg_warning": self.fg_warning, "fg_critical": self.fg_critical}
+        def select_color(key):
+            color = colorchooser.askcolor(initialcolor=colors[key], parent=dialog)[1]
+            if color:
+                colors[key] = color
+        ttk.Button(dialog, text="Цвет предупреждения", command=lambda: select_color("fg_warning")).grid(row=11, column=0, pady=6)
+        ttk.Button(dialog, text="Критический цвет", command=lambda: select_color("fg_critical")).grid(row=11, column=1, pady=6)
+        def apply():
+            try:
+                values = {key: int(var.get()) for key, var in entries.items()}
+                if not (0 <= values["critical_seconds"] <= values["warning_seconds"] <= 86400 and 1 <= values["overtime_seconds"] <= 86400):
+                    raise ValueError()
+            except ValueError:
+                messagebox.showwarning("Параметры", "Проверьте пороги и длительность превышения.", parent=dialog)
+                return
+            for key, var in variables.items():
+                setattr(self, key, var.get())
+            for key, value in {**values, **colors}.items():
+                setattr(self, key, value)
+            self.engine.overtime = self.overtime_seconds
+            self._resize_progress()
+            self._draw_progress()
+            if self.running or self.paused:
+                self._update_label_safe()
+            self.save_settings()
+            dialog.destroy()
+            parent.grab_set()
+        ttk.Button(dialog, text="Применить", command=apply).grid(row=12, column=0, columnspan=2, pady=12)
 
     def choose_color(self, color_type):
         """Открывает диалог выбора цвета для текста таймера."""
@@ -697,10 +757,10 @@ class TransparentTimer:
         else:
             x = self.timer_window.winfo_screenwidth() // 2 - self.progress_width // 2
             y = self.timer_window.winfo_screenheight() // 2 + 52
-        h = max(22, self.progress_thickness + 12)
-        self.progress_window.geometry(f"{self.progress_width}x{h}{x:+d}{y:+d}")
+        w, h = self._progress_dimensions()
+        self.progress_window.geometry(f"{w}x{h}{x:+d}{y:+d}")
         self.progress_canvas = tk.Canvas(
-            self.progress_window, width=self.progress_width, height=h,
+            self.progress_window, width=w, height=h,
             bg=self.bg_color, bd=0, highlightthickness=0
         )
         self.progress_canvas.pack(fill="both", expand=True)
@@ -747,10 +807,7 @@ class TransparentTimer:
         else:
             minimum, maximum = (120, 800) if key == "progress_width" else (4, 24)
             setattr(self, key, max(minimum, min(maximum, int(float(value)))))
-            x, y = self.progress_window.winfo_x(), self.progress_window.winfo_y()
-            h = max(22, self.progress_thickness + 12)
-            self.progress_window.geometry(f"{self.progress_width}x{h}{x:+d}{y:+d}")
-            self.progress_canvas.configure(width=self.progress_width, height=h)
+            self._resize_progress()
             self._draw_progress()
         self.save_settings()
 
@@ -765,28 +822,62 @@ class TransparentTimer:
         elif not visible and self.progress_window.state() != "withdrawn":
             self.progress_window.withdraw()
 
+    def _progress_dimensions(self):
+        short = max(22, self.progress_thickness + 12)
+        return (short, self.progress_width) if self.progress_vertical else (self.progress_width, short)
+
+    def _resize_progress(self):
+        w, h = self._progress_dimensions()
+        self.progress_window.geometry(f"{w}x{h}")
+        self.progress_canvas.configure(width=w, height=h)
+
+    def _active_color(self):
+        if self._remaining_precise <= 0:
+            return self.fg_negative
+        if self.warning_enabled:
+            if self._remaining_precise <= self.critical_seconds:
+                return self.fg_critical
+            if self._remaining_precise <= self.warning_seconds:
+                return self.fg_warning
+        return self.fg_positive
+
     def _draw_progress(self):
         if not hasattr(self, "progress_canvas"):
             return
-        if not hasattr(self, "_track_item"):
-            self._track_item = self.progress_canvas.create_rectangle(0, 0, 0, 0, outline="")
-            self._fill_item = self.progress_canvas.create_rectangle(0, 0, 0, 0, outline="")
-        w = self.progress_width
-        h = max(22, self.progress_thickness + 12)
-        top = (h - self.progress_thickness) // 2
-        bottom = top + self.progress_thickness
+        canvas = self.progress_canvas
+        length = self.progress_width
+        width = self.progress_thickness
+        short = max(22, width + 12)
+        middle = short / 2
         dark = self.theme_name in ("darkly", "cyborg", "solar", "superhero", "vapor")
         track = "#414650" if dark else "#CED4DA"
-        self.progress_canvas.coords(self._track_item, 0, top, w, bottom)
-        self.progress_canvas.itemconfigure(self._track_item, fill=track)
-        if self._remaining_precise < 0:
-            value = min(1.0, -self._remaining_precise / 300.0)
+        remaining = self._remaining_precise if self.progress_smooth else self.time_left
+        if remaining < 0:
+            value = min(1.0, -remaining / self.overtime_seconds)
             color = self.fg_negative
         else:
-            value = min(1.0, max(0.0, self._remaining_precise / max(1, self.initial_time)))
-            color = getattr(self.style.colors, "primary", self.fg_positive)
-        self.progress_canvas.coords(self._fill_item, 0, top, w * value, bottom)
-        self.progress_canvas.itemconfigure(self._fill_item, fill=color, state="normal" if value > 0 else "hidden")
+            value = min(1.0, max(0.0, remaining / max(1, self.initial_time)))
+            color = self._active_color() if self.warning_enabled and remaining <= self.warning_seconds else self.style.colors.primary
+        if not hasattr(self, "_track_item"):
+            self._track_item = canvas.create_line(0, 0, 0, 0)
+            self._fill_item = canvas.create_line(0, 0, 0, 0)
+            self._tick_items = [canvas.create_line(0, 0, 0, 0) for _ in range(3)]
+        inset = width / 2 if self.progress_rounded else 0
+        start, end = inset, length - inset
+        if self.progress_reverse:
+            start, end = end, start
+        def coords(a, b):
+            return (middle, a, middle, b) if self.progress_vertical else (a, middle, b, middle)
+        cap = "round" if self.progress_rounded else "butt"
+        canvas.coords(self._track_item, *coords(start, end))
+        canvas.itemconfigure(self._track_item, fill=track, width=width, capstyle=cap, state="normal" if self.progress_track else "hidden")
+        canvas.coords(self._fill_item, *coords(start, start + (end - start) * value))
+        canvas.itemconfigure(self._fill_item, fill=color, width=width, capstyle=cap, state="normal" if value > 0 else "hidden")
+        for fraction, item in zip((0.25, 0.5, 0.75), self._tick_items):
+            p = length * fraction
+            bounds = (middle-width/2, p, middle+width/2, p) if self.progress_vertical else (p, middle-width/2, p, middle+width/2)
+            canvas.coords(item, *bounds)
+            canvas.itemconfigure(item, fill=self.style.colors.fg, state="normal" if self.progress_ticks else "hidden")
 
     def start_move_timer(self, event):
         """Начинает перемещение окна таймера."""
@@ -877,6 +968,7 @@ class TransparentTimer:
                 seconds = int(self.seconds_entry.get())
                 if minutes < 0 or seconds < 0:
                     raise ValueError()
+                self.engine.overtime = self.overtime_seconds
                 snap = self.engine.start(minutes * 60 + seconds)
             except ValueError:
                 messagebox.showwarning("Время", "Укажите положительную продолжительность.")
@@ -980,7 +1072,9 @@ class TransparentTimer:
     def _update_label_safe(self):
         minutes, seconds = divmod(abs(self.time_left), 60)
         sign = "-" if self.time_left < 0 else ""
-        color = self.fg_negative if self._remaining_precise < 0 else self.fg_positive
+        color = self._active_color()
+        if self.running and self.blink_critical and 0 < self._remaining_precise <= self.critical_seconds and int(time.monotonic() * 2) % 2:
+            color = self.fg_idle
         label = f"{sign}{minutes:02d}:{seconds:02d}"
         if self.timer_label.cget("text") != label or self.timer_label.cget("fg") != color:
             self.timer_label.config(text=label, fg=color)
@@ -1027,6 +1121,14 @@ class TransparentTimer:
                     self.sound_enabled = data.get("sound_enabled", True)
                     self.theme_name = data.get("theme_name", "flatly")
                     self.hide_timer = data.get("hide_timer", False)
+                    for key in ("progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical"):
+                        setattr(self, key, bool(data.get(key, getattr(self, key))))
+                    for key in ("warning_seconds", "critical_seconds", "overtime_seconds"):
+                        setattr(self, key, max(1 if key == "overtime_seconds" else 0, min(86400, int(data.get(key, getattr(self, key))))))
+                    for key in ("fg_warning", "fg_critical"):
+                        value = data.get(key, getattr(self, key))
+                        if isinstance(value, str) and len(value) == 7 and value.startswith("#"):
+                            setattr(self, key, value)
                     if isinstance(data.get("hotkeys"), dict):
                         self.hotkey_bindings.update({k: v for k, v in data["hotkeys"].items() if k in hotkeys.DEFAULTS and isinstance(v, str)})
             except Exception:
@@ -1073,6 +1175,7 @@ class TransparentTimer:
             "theme_name": self.theme_name,
             "hide_timer": self.hide_timer,
             "hotkeys": self.hotkey_bindings,
+            **{key: getattr(self, key) for key in ("progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds", "fg_warning", "fg_critical")},
         }
         try:
             temporary = self.settings_path + ".tmp"
