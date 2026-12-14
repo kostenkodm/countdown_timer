@@ -6,7 +6,8 @@ import tkinter.font as tkfont
 import time, os, sys, json, hashlib, requests, zipfile, io, subprocess, threading, shutil, tempfile
 import pygame
 import math
-from core.engine import Countdown
+from core.engine import Countdown, Stopwatch
+from core.modes import seconds_until, parse_sequence
 from core import updater
 from core.audio import ensure_default_alarm
 from core import windows, hotkeys
@@ -185,6 +186,11 @@ class TransparentTimer:
         self.show_progress = True
         self.hide_timer = False
         self.engine = Countdown()
+        self.mode = 'Обратный отсчёт'
+        self.active_mode = self.mode
+        self.target_time = '18:00'
+        self.sequence_text = 'Доклад | 5:00; Вопросы | 2:00'
+        self.stage_queue = []
         self.paused = False
         self._remaining_precise = 0.0
         self._alarm_generation = 0
@@ -260,6 +266,7 @@ class TransparentTimer:
         self.create_main_window()
         self.create_timer_window()
         self.apply_settings()
+        self.on_mode_change()
         self.update_clock()
         self.root.after(50, self._timer_tick)
 
@@ -649,6 +656,13 @@ class TransparentTimer:
         self.seconds_entry = ttk.Entry(time_frame, width=8)
         self.seconds_entry.insert(0, "0")
         self.seconds_entry.grid(row=0, column=3, pady=3)
+        self.mode_var = tk.StringVar(value=self.mode)
+        self.mode_combo = ttk.Combobox(time_frame, textvariable=self.mode_var, values=("Обратный отсчёт", "Секундомер", "Часы", "До заданного времени", "Последовательность"), state="readonly", width=23)
+        self.mode_combo.grid(row=1, column=0, columnspan=3, padx=6, pady=4, sticky="ew")
+        self.mode_combo.bind("<<ComboboxSelected>>", self.on_mode_change)
+        ttk.Button(time_frame, text="...", width=4, command=self.configure_mode).grid(row=1, column=3)
+        self.stage_label = ttk.Label(time_frame, text="")
+        self.stage_label.grid(row=2, column=0, columnspan=4, sticky="w", padx=6)
 
         # Блок визуала
         visual_frame = ttk.Labelframe(main_frame, text="Визуал", padding=5)
@@ -812,7 +826,7 @@ class TransparentTimer:
         self.save_settings()
 
     def _sync_progress_visibility(self):
-        visible = self.show_progress and not self.overlays_hidden and (self.running or self.paused)
+        visible = self.show_progress and not self.overlays_hidden and self.active_mode != "Секундомер" and (self.running or self.paused)
         if visible and self.progress_window.state() == "withdrawn":
             self.progress_window.deiconify()
             self.progress_window.lift()
@@ -832,6 +846,8 @@ class TransparentTimer:
         self.progress_canvas.configure(width=w, height=h)
 
     def _active_color(self):
+        if self.active_mode == "Секундомер":
+            return self.fg_positive
         if self._remaining_precise <= 0:
             return self.fg_negative
         if self.warning_enabled:
@@ -909,7 +925,7 @@ class TransparentTimer:
 
     def _refresh_timer_visibility(self):
         idle = not self.running and not self.paused and self.time_left == 0
-        hide = self.overlays_hidden or (self.hide_timer and idle)
+        hide = self.overlays_hidden or (self.hide_timer and idle and self.mode != "Часы")
         if hide and self.timer_window.state() != "withdrawn":
             self.timer_window.withdraw()
         elif not hide and self.timer_window.state() == "withdrawn":
@@ -922,7 +938,7 @@ class TransparentTimer:
         """Одна отрисовка состояния покоя, без дополнительных таймеров."""
         if self.running or self.paused:
             return
-        text = time.strftime("%H:%M:%S") if self.show_clock else "00:00"
+        text = time.strftime("%H:%M:%S") if self.show_clock or self.mode == "Часы" else "00:00"
         if self.timer_label.cget("text") != text or self.timer_label.cget("fg") != self.fg_idle:
             self.timer_label.config(text=text, fg=self.fg_idle)
         self._refresh_timer_visibility()
@@ -956,6 +972,38 @@ class TransparentTimer:
         self.opacity_value_label.configure(text=f"{self.opacity:.2f}")
         self.save_settings()
 
+    def on_mode_change(self, event=None):
+        if self.running or self.paused:
+            self.mode_var.set(self.mode)
+            return
+        self.mode = self.mode_var.get()
+        self.start_button.config(state="disabled" if self.mode == "Часы" else "normal")
+        self.stage_label.config(text=self.target_time if self.mode == "До заданного времени" else "")
+        self.update_clock()
+        self.save_settings()
+
+    def configure_mode(self):
+        if self.running or self.paused:
+            return
+        mode = self.mode_var.get()
+        if mode == "До заданного времени":
+            value = simpledialog.askstring("Время", "ЧЧ:ММ или ЧЧ:ММ:СС", initialvalue=self.target_time, parent=self.root)
+            if value is not None:
+                try:
+                    seconds_until(value)
+                    self.target_time = value
+                except ValueError:
+                    messagebox.showwarning("Время", "Некорректное время.", parent=self.root)
+        elif mode == "Последовательность":
+            value = simpledialog.askstring("Этапы совещания", "Название | ММ:СС; Название | ММ:СС", initialvalue=self.sequence_text, parent=self.root)
+            if value is not None:
+                try:
+                    parse_sequence(value)
+                    self.sequence_text = value
+                except ValueError as exc:
+                    messagebox.showwarning("Этапы", str(exc), parent=self.root)
+        self.on_mode_change()
+
     def start_timer(self):
         if self.running:
             self.pause_timer()
@@ -963,19 +1011,36 @@ class TransparentTimer:
         if self.paused:
             self._consume_snapshot(self.engine.resume())
         else:
+            if self.mode == "Часы":
+                return
             try:
-                minutes = int(self.minutes_entry.get())
-                seconds = int(self.seconds_entry.get())
-                if minutes < 0 or seconds < 0:
-                    raise ValueError()
-                self.engine.overtime = self.overtime_seconds
-                snap = self.engine.start(minutes * 60 + seconds)
-            except ValueError:
-                messagebox.showwarning("Время", "Укажите положительную продолжительность.")
+                self.active_mode = self.mode
+                self.stage_queue = []
+                if self.mode == "Секундомер":
+                    self.engine = Stopwatch()
+                    snap = self.engine.start()
+                else:
+                    self.engine = Countdown(overtime=self.overtime_seconds)
+                    if self.mode == "До заданного времени":
+                        duration = seconds_until(self.target_time)
+                    elif self.mode == "Последовательность":
+                        self.stage_queue = parse_sequence(self.sequence_text)
+                        name, duration = self.stage_queue.pop(0)
+                        self.stage_label.config(text=name)
+                    else:
+                        minutes = int(self.minutes_entry.get())
+                        seconds = int(self.seconds_entry.get())
+                        if minutes < 0 or seconds < 0:
+                            raise ValueError("Отрицательная длительность")
+                        duration = minutes * 60 + seconds
+                    snap = self.engine.start(duration)
+            except ValueError as exc:
+                messagebox.showwarning("Время", str(exc) or "Укажите положительную продолжительность.")
                 return
             self.update_num_plays()
             self._alarm_generation += 1
             self._consume_snapshot(snap)
+        self.mode_combo.config(state="disabled")
         self.start_button.config(text="Пауза")
         self._refresh_timer_visibility()
         self._sync_progress_visibility()
@@ -994,7 +1059,10 @@ class TransparentTimer:
         self._remaining_precise = 0.0
         self.time_left = self.initial_time = 0
         self.signal_played = False
+        self.stage_queue = []
+        self.mode_combo.config(state="readonly")
         self.start_button.config(text="Старт")
+        self.on_mode_change()
         self._sync_progress_visibility()
         self.show_current_time()
 
@@ -1045,13 +1113,22 @@ class TransparentTimer:
         self.running = snap.state == "running"
         self.paused = snap.state == "paused"
         self._remaining_precise = snap.remaining
-        self.time_left = snap.seconds
+        self.time_left = int(snap.remaining) if self.active_mode == "Секундомер" else snap.seconds
         self.initial_time = snap.duration
         self.signal_played = self.engine.signaled
         if snap.finished:
             self.stop_timer()
             return
         if snap.expired:
+            if self.active_mode == "Последовательность" and self.stage_queue:
+                paused = self.paused
+                name, duration = self.stage_queue.pop(0)
+                self.stage_label.config(text=name)
+                self._alarm_generation += 1
+                next_snap = self.engine.start(duration)
+                if paused:
+                    next_snap = self.engine.pause()
+                self._consume_snapshot(next_snap)
             threading.Thread(
                 target=self._play_alarm_sequence,
                 args=(self._alarm_generation,), daemon=True
@@ -1073,7 +1150,7 @@ class TransparentTimer:
         minutes, seconds = divmod(abs(self.time_left), 60)
         sign = "-" if self.time_left < 0 else ""
         color = self._active_color()
-        if self.running and self.blink_critical and 0 < self._remaining_precise <= self.critical_seconds and int(time.monotonic() * 2) % 2:
+        if self.active_mode != "Секундомер" and self.running and self.blink_critical and 0 < self._remaining_precise <= self.critical_seconds and int(time.monotonic() * 2) % 2:
             color = self.fg_idle
         label = f"{sign}{minutes:02d}:{seconds:02d}"
         if self.timer_label.cget("text") != label or self.timer_label.cget("fg") != color:
@@ -1121,6 +1198,11 @@ class TransparentTimer:
                     self.sound_enabled = data.get("sound_enabled", True)
                     self.theme_name = data.get("theme_name", "flatly")
                     self.hide_timer = data.get("hide_timer", False)
+                    self.mode = data.get("mode", self.mode)
+                    if self.mode not in ("Обратный отсчёт", "Секундомер", "Часы", "До заданного времени", "Последовательность"):
+                        self.mode = "Обратный отсчёт"
+                    self.target_time = data.get("target_time", self.target_time)
+                    self.sequence_text = data.get("sequence_text", self.sequence_text)
                     for key in ("progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical"):
                         setattr(self, key, bool(data.get(key, getattr(self, key))))
                     for key in ("warning_seconds", "critical_seconds", "overtime_seconds"):
@@ -1175,6 +1257,9 @@ class TransparentTimer:
             "theme_name": self.theme_name,
             "hide_timer": self.hide_timer,
             "hotkeys": self.hotkey_bindings,
+            "mode": self.mode,
+            "target_time": self.target_time,
+            "sequence_text": self.sequence_text,
             **{key: getattr(self, key) for key in ("progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds", "fg_warning", "fg_critical")},
         }
         try:
