@@ -1,0 +1,98 @@
+import tkinter as tk
+import ttkbootstrap as ttk
+
+
+class ControlPanelMixin:
+    def create_main_window(self):
+        """Создаёт главное окно с современной темой и уменьшенными вертикальными отступами."""
+        # Основной фрейм (сдвигаем вниз из-за кастомного заголовка)
+        main_frame = ttk.Frame(self.root, padding=8)
+        main_frame.pack(fill="both", expand=True, pady=(0, 0))  # Отступ сверху для заголовка
+
+        # Блок времени
+        time_frame = ttk.Labelframe(main_frame, text="Время", padding=5)
+        time_frame.pack(fill="x", pady=3)
+        ttk.Label(time_frame, text="Минуты:").grid(row=0, column=0, padx=10, pady=3, sticky="e")
+        self.minutes_entry = ttk.Entry(time_frame, width=8)
+        self.minutes_entry.insert(0, "3")
+        self.minutes_entry.grid(row=0, column=1, pady=3)
+        ttk.Label(time_frame, text="Секунды:").grid(row=0, column=2, padx=10, pady=3, sticky="e")
+        self.seconds_entry = ttk.Entry(time_frame, width=8)
+        self.seconds_entry.insert(0, "0")
+        self.seconds_entry.grid(row=0, column=3, pady=3)
+        self.mode_var = tk.StringVar(value=self.mode)
+        self.mode_combo = ttk.Combobox(time_frame, textvariable=self.mode_var, values=("Обратный отсчёт", "Секундомер", "Часы", "До заданного времени", "Последовательность"), state="readonly", width=23)
+        self.mode_combo.grid(row=1, column=0, columnspan=3, padx=6, pady=4, sticky="ew")
+        self.mode_combo.bind("<<ComboboxSelected>>", self.on_mode_change)
+        ttk.Button(time_frame, text="...", width=4, command=self.configure_mode).grid(row=1, column=3)
+        self.stage_label = ttk.Label(time_frame, text="")
+        self.stage_label.grid(row=2, column=0, columnspan=4, sticky="w", padx=6)
+
+        # Блок визуала
+        visual_frame = ttk.Labelframe(main_frame, text="Визуал", padding=5)
+        visual_frame.pack(fill="x", pady=3)
+        ttk.Label(visual_frame, text="Размер шрифта:").grid(row=0, column=0, padx=10, pady=3, sticky="e")
+        self.font_scale = ttk.Scale(visual_frame, from_=10, to=60, orient=tk.HORIZONTAL, command=lambda v: self.apply_settings())
+        self.font_scale.set(self.font_size)
+        self.font_scale.grid(row=0, column=1, sticky="we", pady=3)
+        self.font_value_label = ttk.Label(visual_frame, text=str(self.font_size), width=4)
+        self.font_value_label.grid(row=0, column=2, padx=5, pady=3)
+        ttk.Label(visual_frame, text="Прозрачность:").grid(row=1, column=0, padx=10, pady=3, sticky="e")
+        self.opacity_scale = ttk.Scale(visual_frame, from_=0.1, to=1.0, orient=tk.HORIZONTAL, command=lambda v: self.apply_settings())
+        self.opacity_scale.set(self.opacity)
+        self.opacity_scale.grid(row=1, column=1, sticky="we", pady=3)
+        self.opacity_value_label = ttk.Label(visual_frame, text=f"{self.opacity:.2f}", width=4)
+        self.opacity_value_label.grid(row=1, column=2, padx=5, pady=3)
+        ttk.Label(visual_frame, text="Цвет фона:").grid(row=2, column=0, padx=10, pady=3, sticky="e")
+        self.bg_var = tk.StringVar(value="Белый" if self.bg_color == "white" else "Чёрный")
+        bg_combo = ttk.Combobox(visual_frame, textvariable=self.bg_var, values=["Белый", "Чёрный"], state="readonly", width=10)
+        bg_combo.grid(row=2, column=1, columnspan=2, pady=3, sticky="w")
+        bg_combo.bind("<<ComboboxSelected>>", lambda e: self.apply_settings())
+
+        # Блок звука
+        sound_frame = ttk.Labelframe(main_frame, text="Звук", padding=5)
+        sound_frame.pack(fill="x", pady=3)
+        ttk.Label(sound_frame, text="Кол-во воспр.:").grid(row=0, column=0, padx=10, pady=3, sticky="e")
+        self.num_plays_entry = ttk.Entry(sound_frame, width=8)
+        self.num_plays_entry.insert(0, str(self.num_plays))
+        self.num_plays_entry.grid(row=0, column=1, pady=3)
+        self.num_plays_entry.bind("<FocusOut>", lambda e: self.update_num_plays())
+        self.sound_var = tk.BooleanVar(value=self.sound_enabled)
+        ttk.Checkbutton(sound_frame, text="Воспроизводить сигнал", variable=self.sound_var, command=self.toggle_sound).grid(row=1, column=0, columnspan=3, pady=3, sticky="w")
+        # Кнопки для выбора и воспроизведения сигнала справа
+        ttk.Button(sound_frame, text="Выбрать", command=self.choose_signal, width=9, style="secondary.TButton").grid(row=0, column=2, padx=5, pady=3)
+        ttk.Button(sound_frame, text="▶", command=self.play_sound, width=2, style="secondary.TButton").grid(row=0, column=3, padx=5, pady=3)
+
+        # Блок пресетов
+        preset_frame = ttk.Labelframe(main_frame, text="Пресеты", padding=5)
+        preset_frame.pack(fill="x", pady=3)
+        ttk.Label(preset_frame, text="Выбрать:").grid(row=0, column=0, padx=10, pady=3, sticky="e")
+        self.preset_var = tk.StringVar()
+        self.preset_combo = ttk.Combobox(preset_frame, textvariable=self.preset_var, state="readonly", width=10)
+        self.update_preset_menu()
+        self.preset_combo.bind("<<ComboboxSelected>>", self.apply_preset)
+        self.preset_combo.grid(row=0, column=1, pady=3)
+        preset_button_frame = ttk.Frame(preset_frame)
+        preset_button_frame.grid(row=0, column=2, padx=10, pady=3)
+        ttk.Button(preset_button_frame, text="Сохранить", command=self.save_new_preset, style="secondary.TButton").pack(side="left", padx=3)
+        ttk.Button(preset_button_frame, text="Удалить", command=self.delete_preset, style="secondary.TButton").pack(side="left", padx=3)
+
+        # Блок кнопок
+        button_frame = ttk.Frame(main_frame, padding=5)
+        button_frame.pack(fill="x", pady=5)
+        self.start_button = ttk.Button(button_frame, text="Старт", command=self.start_timer, width=13, style="success.TButton")
+        self.start_button.pack(side="left", padx=3)
+        ttk.Button(button_frame, text="Стоп", command=self.stop_timer, width=13).pack(side="left", padx=3)
+        ttk.Button(button_frame, text="Сброс поз.", command=self.reset_timer_position, width=12, style="danger.TButton").pack(side="left", padx=3)
+        ttk.Button(button_frame, text="Экраны", command=self.open_monitor_settings).pack(side="left", padx=3)
+
+        # Блок чекбоксов
+        bottom_frame = ttk.Frame(main_frame)
+        bottom_frame.pack(fill="x", pady=3)
+        self.clock_var = tk.BooleanVar(value=self.show_clock)
+        ttk.Checkbutton(bottom_frame, text="Часы", variable=self.clock_var, command=self.toggle_clock_mode).pack(side="left", pady=3, padx=10)
+        # Чекбокс для скрытия таймера
+        self.hide_timer_var = tk.BooleanVar(value=self.hide_timer)
+        ttk.Checkbutton(bottom_frame, text="Скрывать в покое", variable=self.hide_timer_var, command=self.toggle_timer_visibility).pack(side="left", pady=3, padx=10)
+        self.progress_var = tk.BooleanVar(value=self.show_progress)
+        ttk.Checkbutton(bottom_frame, text="Полоска", variable=self.progress_var, command=self.toggle_progress_bar).pack(side="left", pady=3, padx=10)
