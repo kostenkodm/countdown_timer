@@ -120,7 +120,7 @@ def check_for_updates(parent):
             while True:
                 event, value = messages.get_nowait()
                 if event == "version":
-                    status.set(f"Текущая версия: {VERSION}\\nДоступная версия: {value}")
+                    status.set(f"Текущая версия: {VERSION}\nДоступная версия: {value}")
                     action.config(text="Обновить" if updater.is_newer(value, VERSION) else "Переустановить", state="normal")
                 elif event == "progress":
                     received, total = value
@@ -361,7 +361,11 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
 
     def adjust_time(self, seconds):
         if self.running or self.paused:
-            self._consume_snapshot(self.engine.adjust(seconds))
+            previous = self._remaining_precise
+            snap = self.engine.adjust(seconds)
+            if previous <= 0 < snap.remaining:
+                self._alarm_generation += 1
+            self._consume_snapshot(snap)
         else:
             try:
                 total = int(self.minutes_entry.get()) * 60 + int(self.seconds_entry.get())
@@ -570,11 +574,16 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             self._update_label_safe()
 
     def _timer_tick(self):
-        if self.running:
-            self._consume_snapshot(self.engine.tick())
-        elif not self.paused:
-            self.update_clock()
-        self.root.after(50 if self.running else 200, self._timer_tick)
+        try:
+            if self.running:
+                self._consume_snapshot(self.engine.tick())
+            elif not self.paused:
+                self.update_clock()
+        except Exception:
+            logger.exception("Timer tick failed")
+        finally:
+            if self.root.winfo_exists():
+                self.root.after(50 if self.running else 200, self._timer_tick)
 
     def update_label(self):
         self._update_label_safe()
@@ -593,9 +602,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
     def update_num_plays(self):
         """Обновляет количество воспроизведений звука."""
         try:
-            self.num_plays = int(self.num_plays_entry.get())
-            if self.num_plays < 0:
-                self.num_plays = 0
+            self.num_plays = max(0, min(100, int(self.num_plays_entry.get())))
         except ValueError:
             self.num_plays = 1
         self.num_plays_entry.delete(0, tk.END)
