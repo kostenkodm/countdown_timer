@@ -7,6 +7,10 @@ import time, os, sys, json, hashlib, requests, zipfile, io, subprocess, threadin
 import pygame
 import math
 from core.engine import Countdown
+from core import updater
+import queue
+import logging
+from logging.handlers import RotatingFileHandler
 
 # Инициализация Pygame для воспроизведения звука
 try:
@@ -38,111 +42,108 @@ except Exception:
 
 CONFIG_DIR = get_config_dir()
 PRESETS_PATH = os.path.join(CONFIG_DIR, "presets.json")
+logger = logging.getLogger("TransparentTimer")
+logger.setLevel(logging.INFO)
+try:
+    handler = RotatingFileHandler(os.path.join(CONFIG_DIR, "timer.log"), maxBytes=512000, backupCount=2, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logger.addHandler(handler)
+except OSError:
+    logger.addHandler(logging.NullHandler())
 
 # === Проверка обновлений ===
 
 def check_for_updates(parent):
-    """Проверяет наличие обновлений и запускает установщик."""
-    GITHUB_REPO = "https://github.com/kostenkodm/countdown_timer"
-    VERSION_FILE = os.path.join(os.path.dirname(__file__), "version.json")
-    RAW_VERSION_URL = f"{GITHUB_REPO}/raw/main/version.json"
-    RELEASE_URL = f"{GITHUB_REPO}/releases/latest/download/TransparentTimerSetup.exe"
-
-    # --- Версии ---
-    def get_local_version():
-        try:
-            with open(VERSION_FILE, encoding="utf-8") as f:
-                return json.load(f).get("version", "0.0.0")
-        except Exception:
-            return "0.0.0"
-
-    def get_remote_version():
-        try:
-            r = requests.get(RAW_VERSION_URL, timeout=5)
-            if r.status_code == 200:
-                return r.json().get("version", "0.0.0")
-        except Exception:
-            pass
-        return "0.0.0"
-
-    def is_newer(v_remote, v_local):
-        try:
-            return tuple(map(int, v_remote.split("."))) > tuple(map(int, v_local.split(".")))
-        except Exception:
-            return False
-
-    local = get_local_version()
-    remote = get_remote_version()
-    update_available = is_newer(remote, local)
-
-    # --- GUI ---
+    """All Tk operations run on the main thread."""
+    existing = getattr(parent, "_update_window", None)
+    if existing is not None and existing.winfo_exists():
+        existing.lift()
+        return
     win = tk.Toplevel(parent)
+    parent._update_window = win
     win.title("Обновление программы")
-    win.geometry("340x200")
+    win.geometry("360x210")
     win.resizable(False, False)
     win.attributes("-topmost", True)
     win.grab_set()
+    messages = queue.Queue()
+    cancelled = threading.Event()
+    status = tk.StringVar(value="Проверка версии...")
+    tk.Label(win, textvariable=status, wraplength=330, justify="center").pack(pady=15)
+    progress = tk.DoubleVar(value=0)
+    ttk.Progressbar(win, variable=progress, maximum=100, length=300).pack(pady=5)
 
-    tk.Label(
-        win,
-        text=f"Текущая версия: {local}\nДоступная версия: {remote}",
-        justify="center",
-        font=("Segoe UI", 10)
-    ).pack(pady=10)
+    def cancel():
+        cancelled.set()
+        win.destroy()
 
-    progress_var = tk.StringVar(value="Ожидание...")
-    tk.Label(win, textvariable=progress_var, font=("Segoe UI", 9)).pack(pady=5)
-
-    def download_and_install():
+    def check():
         try:
-            temp_path = os.path.join(tempfile.gettempdir(), "TransparentTimerSetup.exe")
-            progress_var.set("Скачивание установщика...")
-            win.update()
+            messages.put(("version", updater.remote_version()))
+        except Exception as exc:
+            messages.put(("error", str(exc)))
 
-            # Добавляем заголовки для отключения кэша и уникальный параметр
-            headers = {
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                'Pragma': 'no-cache',
-                'Expires': '0'
-            }
-            import time
-            timestamp = int(time.time())
-            release_url_with_no_cache = f"{RELEASE_URL}?_={timestamp}"
+    def download():
+        try:
+            path = updater.download_installer(lambda n, t: messages.put(("progress", (n, t))), cancelled)
+            if cancelled.is_set():
+                shutil.rmtree(path.parent, ignore_errors=True)
+            else:
+                messages.put(("ready", path))
+        except InterruptedError:
+            pass
+        except Exception as exc:
+            messages.put(("error", str(exc)))
 
-            r = requests.get(release_url_with_no_cache, stream=True, timeout=30, headers=headers)
-            total = int(r.headers.get("content-length", 0))
-            downloaded = 0
-            with open(temp_path, "wb") as f:
-                for chunk in r.iter_content(chunk_size=8192):
-                    if not chunk:
-                        continue
-                    f.write(chunk)
-                    downloaded += len(chunk)
+    def start_download():
+        action.config(state="disabled")
+        status.set("Загрузка установщика...")
+        threading.Thread(target=download, daemon=True).start()
+
+    action = ttk.Button(win, text="Обновить", command=start_download, state="disabled")
+    action.pack(pady=8)
+    ttk.Button(win, text="Отмена", command=cancel).pack()
+    win.protocol("WM_DELETE_WINDOW", cancel)
+
+    def poll():
+        if not win.winfo_exists():
+            return
+        try:
+            while True:
+                event, value = messages.get_nowait()
+                if event == "version":
+                    status.set(f"Текущая версия: {VERSION}\\nДоступная версия: {value}")
+                    action.config(text="Обновить" if updater.is_newer(value, VERSION) else "Переустановить", state="normal")
+                elif event == "progress":
+                    received, total = value
                     if total:
-                        progress = downloaded / total * 100
-                        progress_var.set(f"Загрузка: {progress:.1f}%")
-                        win.update()
+                        progress.set(received / total * 100)
+                        status.set(f"Загрузка: {received / total * 100:.1f}%")
+                    else:
+                        status.set(f"Загружено: {received / 1048576:.1f} МБ")
+                elif event == "ready":
+                    progress.set(100)
+                    status.set("Запуск установщика...")
+                    try:
+                        updater.launch_installer(value)
+                    except OSError as exc:
+                        logger.exception("Installer launch failed")
+                        status.set(f"Ошибка запуска: {exc}")
+                        action.config(state="normal")
+                    else:
+                        getattr(parent, "_close_application", parent.destroy)()
+                        return
+                elif event == "error":
+                    logger.error("Update failed: %s", value)
+                    status.set(f"Ошибка: {value}")
+                    action.config(state="disabled")
+        except queue.Empty:
+            pass
+        win.after(100, poll)
 
-            progress_var.set("Запуск установщика...")
-            win.update()
+    threading.Thread(target=check, daemon=True).start()
+    win.after(100, poll)
 
-            # Запускаем установщик и закрываем все окна
-            subprocess.Popen([temp_path], shell=True)
-            parent.destroy()  # Закрываем главное окно
-            if hasattr(parent, "timer_window"):
-                parent.timer_window.destroy()  # Закрываем окно таймера
-            win.destroy()
-
-        except Exception as e:
-            messagebox.showerror("Ошибка", f"Не удалось обновить:\n{e}")
-            win.destroy()
-
-    def start_update():
-        threading.Thread(target=download_and_install, daemon=True).start()
-
-    action_text = "Обновить" if update_available else "Переустановить"
-    tk.Button(win, text=action_text, width=20, command=start_update).pack(pady=10)
-    tk.Button(win, text="Отмена", width=10, command=win.destroy).pack(pady=5)
 
 class InfoDialog(tk.Toplevel):
     """Окно с информацией о приложении."""
@@ -172,6 +173,7 @@ class TransparentTimer:
         self.root = root
         self._save_job = None
         self.root.protocol('WM_DELETE_WINDOW', self.close)
+        self.root._close_application = self.close
         self.root.title(f"Таймер - {VERSION}")
         self.root.attributes("-topmost", True)
         self.settings_path = os.path.join(CONFIG_DIR, "settings.json")
@@ -812,7 +814,7 @@ class TransparentTimer:
                     break
                 time.sleep(0.1)
         except (pygame.error, OSError) as exc:
-            print(f"Ошибка звука: {exc}")
+            logger.warning("Audio error: %s", exc)
 
     def _consume_snapshot(self, snap):
         self.running = snap.state == "running"
@@ -935,7 +937,7 @@ class TransparentTimer:
                 json.dump(data, f, indent=2, ensure_ascii=False)
             os.replace(temporary, self.settings_path)
         except OSError as exc:
-            print(f"Settings save failed: {exc}")
+            logger.error("Settings save failed: %s", exc)
 
     def load_position(self):
         """Загружает позицию таймера из position.json."""
@@ -1050,16 +1052,25 @@ class TransparentTimer:
             self.preset_var.set("")
 
     def show_info(self):
-        """Показывает окно с информацией о приложении."""
-        try:
-            import requests
-            GITHUB_REPO = "https://github.com/kostenkodm/countdown_timer"
-            RAW_VERSION_URL = f"{GITHUB_REPO}/raw/main/version.json"
-            r = requests.get(RAW_VERSION_URL, timeout=5)
-            latest_version = r.json().get("version", "неизвестно") if r.status_code == 200 else "неизвестно"
-        except Exception:
-            latest_version = "неизвестно"
-        InfoDialog(self.root, current_version=VERSION, latest_version=latest_version)
+        result = queue.Queue()
+        dialog = InfoDialog(self.root, current_version=VERSION, latest_version="проверка...")
+        def worker():
+            try:
+                result.put(updater.remote_version())
+            except Exception:
+                result.put("неизвестно")
+        def poll():
+            if not dialog.winfo_exists():
+                return
+            try:
+                value = result.get_nowait()
+            except queue.Empty:
+                dialog.after(100, poll)
+                return
+            dialog.winfo_children()[-1].config(text=f"Доступная версия: {value}")
+        threading.Thread(target=worker, daemon=True).start()
+        dialog.after(100, poll)
+
 
 if __name__ == "__main__":
     """Запускает приложение."""
