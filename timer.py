@@ -9,6 +9,7 @@ import math
 from core.engine import Countdown
 from core import updater
 from core.audio import ensure_default_alarm
+from core import windows, hotkeys
 import queue
 import logging
 from logging.handlers import RotatingFileHandler
@@ -190,6 +191,12 @@ class TransparentTimer:
         self.progress_thickness = 8
         self.progress_opacity = 0.8
         self.progress_pos = None
+        self.hotkey_bindings = hotkeys.DEFAULTS.copy()
+        self.hotkey_events = queue.Queue()
+        self.hotkey_service = None
+        self.overlays_hidden = False
+        self.timer_locked = False
+        self.progress_locked = False
 
         # Инициализация переменных
         self.time_left = 0
@@ -246,6 +253,8 @@ class TransparentTimer:
         self.root.bind("<B1-Motion>", self.do_move)
         self.root.bind("<ButtonRelease-1>", self.stop_move)
         self.root.report_callback_exception = self.report_callback_exception
+        self._start_hotkeys()
+        self.root.after(100, self._poll_hotkeys)
 
     def create_custom_title_bar(self):
         """Создаёт кастомную панель заголовка с кнопками меню."""
@@ -271,6 +280,99 @@ class TransparentTimer:
         # Кнопка закрытия
         self.close_button = tk.Button(self.title_bar, text="✕", command=self.close, bg="#F0F0F0", fg="#FF0000", font=("Segoe UI", 10), bd=0, padx=5, pady=2)
         self.close_button.pack(side="right", padx=5)
+        ttk.Button(self.title_bar, text="Клавиши", command=self.open_hotkey_settings, style="secondary.TButton").pack(side="left", padx=3)
+
+    def _start_hotkeys(self):
+        if self.hotkey_service:
+            self.hotkey_service.close()
+        self.hotkey_service = hotkeys.Hotkeys(self.hotkey_bindings, self.hotkey_events)
+        self.hotkey_service.start()
+
+    def _poll_hotkeys(self):
+        actions = {
+            "toggle": self.start_timer,
+            "stop": self.stop_timer,
+            "add": lambda: self.adjust_time(60),
+            "subtract": lambda: self.adjust_time(-60),
+            "visibility": self.toggle_overlays,
+            "unlock": self.unlock_overlays,
+        }
+        try:
+            while True:
+                kind, value = self.hotkey_events.get_nowait()
+                if kind == "error":
+                    logger.warning("%s", value)
+                elif value in actions:
+                    actions[value]()
+        except queue.Empty:
+            pass
+        self.root.after(100, self._poll_hotkeys)
+
+    def adjust_time(self, seconds):
+        if self.running or self.paused:
+            self._consume_snapshot(self.engine.adjust(seconds))
+        else:
+            try:
+                total = int(self.minutes_entry.get()) * 60 + int(self.seconds_entry.get())
+            except ValueError:
+                total = 0
+            minutes, remainder = divmod(max(1, total + seconds), 60)
+            for entry, value in ((self.minutes_entry, minutes), (self.seconds_entry, remainder)):
+                entry.delete(0, tk.END)
+                entry.insert(0, str(value))
+
+    def toggle_overlays(self):
+        self.overlays_hidden = not self.overlays_hidden
+        self._refresh_timer_visibility()
+        self._sync_progress_visibility()
+
+    def unlock_overlays(self):
+        self.timer_locked = self.progress_locked = False
+        self._apply_locks()
+
+    def _apply_locks(self):
+        for window, locked in ((self.timer_window, self.timer_locked), (self.progress_window, self.progress_locked)):
+            if window.winfo_ismapped():
+                try:
+                    windows.click_through(window, locked)
+                except OSError:
+                    logger.exception("Overlay lock failed")
+
+    def open_hotkey_settings(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Горячие клавиши и блокировка")
+        dialog.attributes("-topmost", True)
+        dialog.grab_set()
+        labels = {"toggle": "Старт / Пауза", "stop": "Стоп", "add": "+1 минута", "subtract": "-1 минута", "visibility": "Показать / скрыть", "unlock": "Разблокировать"}
+        entries = {}
+        for row, (action, title) in enumerate(labels.items()):
+            ttk.Label(dialog, text=title).grid(row=row, column=0, padx=12, pady=5, sticky="w")
+            variable = tk.StringVar(value=self.hotkey_bindings.get(action, hotkeys.DEFAULTS[action]))
+            entries[action] = variable
+            ttk.Entry(dialog, textvariable=variable, width=25).grid(row=row, column=1, padx=12, pady=5)
+        timer_lock = tk.BooleanVar(value=self.timer_locked)
+        progress_lock = tk.BooleanVar(value=self.progress_locked)
+        ttk.Checkbutton(dialog, text="Блокировать цифры (пропускать клики)", variable=timer_lock).grid(row=6, column=0, columnspan=2, sticky="w", padx=12)
+        ttk.Checkbutton(dialog, text="Блокировать полоску (пропускать клики)", variable=progress_lock).grid(row=7, column=0, columnspan=2, sticky="w", padx=12)
+
+        def apply():
+            try:
+                bindings = {key: value.get().strip() for key, value in entries.items()}
+                combinations = [hotkeys.parse_hotkey(value) for value in bindings.values()]
+                if len(set(combinations)) != len(combinations):
+                    raise ValueError("Комбинации не должны повторяться.")
+            except ValueError as exc:
+                messagebox.showwarning("Горячие клавиши", str(exc), parent=dialog)
+                return
+            self.hotkey_bindings = bindings
+            self.timer_locked = timer_lock.get()
+            self.progress_locked = progress_lock.get()
+            self._start_hotkeys()
+            self._apply_locks()
+            self.save_settings()
+            dialog.destroy()
+
+        ttk.Button(dialog, text="Применить", command=apply).grid(row=8, column=0, columnspan=2, pady=12)
 
     def start_move(self, event):
         """Начинает перемещение окна, если клик не на слайдере или поле ввода."""
@@ -597,7 +699,8 @@ class TransparentTimer:
     def do_move_progress(self, event):
         x = event.x_root - self._progress_drag_x
         y = event.y_root - self._progress_drag_y
-        self.progress_window.geometry(f"{x:+d}{y:+d}")
+        if not self.progress_locked:
+            windows.move(self.progress_window, x, y)
 
     def load_progress_position(self):
         self.progress_position_path = os.path.join(CONFIG_DIR, "progress_position.json")
@@ -634,10 +737,13 @@ class TransparentTimer:
         self.save_settings()
 
     def _sync_progress_visibility(self):
-        visible = self.show_progress and (self.running or self.paused)
+        visible = self.show_progress and not self.overlays_hidden and (self.running or self.paused)
         if visible and self.progress_window.state() == "withdrawn":
             self.progress_window.deiconify()
             self.progress_window.lift()
+            if self.progress_pos:
+                windows.move(self.progress_window, self.progress_pos["x"], self.progress_pos["y"])
+            self._apply_locks()
         elif not visible and self.progress_window.state() != "withdrawn":
             self.progress_window.withdraw()
 
@@ -673,7 +779,8 @@ class TransparentTimer:
         """Перемещает окно таймера."""
         x = self.timer_window.winfo_x() + (event.x - self._drag_x)
         y = self.timer_window.winfo_y() + (event.y - self._drag_y)
-        self.timer_window.geometry(f"+{x}+{y}")
+        if not self.timer_locked:
+            windows.move(self.timer_window, x, y)
 
     def toggle_clock_mode(self):
         """Включает/выключает показ текущего времени."""
@@ -693,11 +800,14 @@ class TransparentTimer:
 
     def _refresh_timer_visibility(self):
         idle = not self.running and not self.paused and self.time_left == 0
-        hide = self.hide_timer and idle
+        hide = self.overlays_hidden or (self.hide_timer and idle)
         if hide and self.timer_window.state() != "withdrawn":
             self.timer_window.withdraw()
         elif not hide and self.timer_window.state() == "withdrawn":
             self.timer_window.deiconify()
+            if self.timer_pos:
+                windows.move(self.timer_window, self.timer_pos["x"], self.timer_pos["y"])
+            self._apply_locks()
 
     def update_clock(self):
         """Одна отрисовка состояния покоя, без дополнительных таймеров."""
@@ -757,7 +867,7 @@ class TransparentTimer:
             self._alarm_generation += 1
             self._consume_snapshot(snap)
         self.start_button.config(text="Пауза")
-        self.timer_window.deiconify()
+        self._refresh_timer_visibility()
         self._sync_progress_visibility()
 
     def pause_timer(self):
@@ -899,6 +1009,8 @@ class TransparentTimer:
                     self.sound_enabled = data.get("sound_enabled", True)
                     self.theme_name = data.get("theme_name", "flatly")
                     self.hide_timer = data.get("hide_timer", False)
+                    if isinstance(data.get("hotkeys"), dict):
+                        self.hotkey_bindings.update({k: v for k, v in data["hotkeys"].items() if k in hotkeys.DEFAULTS and isinstance(v, str)})
             except Exception:
                 pass
 
@@ -907,6 +1019,8 @@ class TransparentTimer:
 
     def close(self):
         self._alarm_generation += 1
+        if self.hotkey_service:
+            self.hotkey_service.close()
         if self._save_job is not None:
             self.root.after_cancel(self._save_job)
         self._flush_settings()
@@ -938,6 +1052,7 @@ class TransparentTimer:
             "sound_enabled": self.sound_enabled,
             "theme_name": self.theme_name,
             "hide_timer": self.hide_timer,
+            "hotkeys": self.hotkey_bindings,
         }
         try:
             temporary = self.settings_path + ".tmp"
@@ -962,6 +1077,7 @@ class TransparentTimer:
             x = self.timer_window.winfo_x()
             y = self.timer_window.winfo_y()
             data = {"x": x, "y": y}
+            self.timer_pos = data
             with open(self.position_path, "w", encoding="utf-8") as f:
                 json.dump(data, f)
         except Exception:
