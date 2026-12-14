@@ -8,7 +8,10 @@ import pygame
 import math
 
 # Инициализация Pygame для воспроизведения звука
-pygame.mixer.init()
+try:
+    pygame.mixer.init()
+except pygame.error:
+    pass
 
 # === Пути для exe и настроек ===
 
@@ -166,6 +169,8 @@ class TransparentTimer:
     """Основной класс приложения TransparentTimer."""
     def __init__(self, root):
         self.root = root
+        self._save_job = None
+        self.root.protocol('WM_DELETE_WINDOW', self.close)
         self.root.title(f"Таймер - {VERSION}")
         self.root.attributes("-topmost", True)
         self.settings_path = os.path.join(CONFIG_DIR, "settings.json")
@@ -256,7 +261,7 @@ class TransparentTimer:
         self.title_label.pack(side="left", padx=10, pady=5)
 
         # Кнопка закрытия
-        self.close_button = tk.Button(self.title_bar, text="✕", command=self.root.quit, bg="#F0F0F0", fg="#FF0000", font=("Segoe UI", 10), bd=0, padx=5, pady=2)
+        self.close_button = tk.Button(self.title_bar, text="✕", command=self.close, bg="#F0F0F0", fg="#FF0000", font=("Segoe UI", 10), bd=0, padx=5, pady=2)
         self.close_button.pack(side="right", padx=5)
 
     def start_move(self, event):
@@ -630,24 +635,25 @@ class TransparentTimer:
     def _draw_progress(self):
         if not hasattr(self, "progress_canvas"):
             return
-        self.progress_canvas.delete("all")
+        if not hasattr(self, "_track_item"):
+            self._track_item = self.progress_canvas.create_rectangle(0, 0, 0, 0, outline="")
+            self._fill_item = self.progress_canvas.create_rectangle(0, 0, 0, 0, outline="")
         w = self.progress_width
         h = max(22, self.progress_thickness + 12)
         top = (h - self.progress_thickness) // 2
         bottom = top + self.progress_thickness
         dark = self.theme_name in ("darkly", "cyborg", "solar", "superhero", "vapor")
         track = "#414650" if dark else "#CED4DA"
-        self.progress_canvas.create_rectangle(0, top, w, bottom, fill=track, outline="")
+        self.progress_canvas.coords(self._track_item, 0, top, w, bottom)
+        self.progress_canvas.itemconfigure(self._track_item, fill=track)
         if self._remaining_precise < 0:
             value = min(1.0, -self._remaining_precise / 300.0)
             color = self.fg_negative
         else:
             value = min(1.0, max(0.0, self._remaining_precise / max(1, self.initial_time)))
             color = getattr(self.style.colors, "primary", self.fg_positive)
-        if value > 0:
-            self.progress_canvas.create_rectangle(
-                0, top, max(1, w * value), bottom, fill=color, outline=""
-            )
+        self.progress_canvas.coords(self._fill_item, 0, top, w * value, bottom)
+        self.progress_canvas.itemconfigure(self._fill_item, fill=color, state="normal" if value > 0 else "hidden")
 
     def start_move_timer(self, event):
         """Начинает перемещение окна таймера."""
@@ -798,7 +804,7 @@ class TransparentTimer:
 
     def _play_alarm_sequence(self, generation):
         """Звук в отдельном потоке, не задерживает обратный отсчёт."""
-        if not self.sound_enabled or not os.path.isfile(self.signal_file):
+        if not self.sound_enabled or not pygame.mixer.get_init() or not os.path.isfile(self.signal_file):
             return
         try:
             sound = pygame.mixer.Sound(self.signal_file)
@@ -835,7 +841,7 @@ class TransparentTimer:
                 self._update_label_safe()
         elif not self.paused:
             self.update_clock()
-        self.root.after(50, self._timer_tick)
+        self.root.after(50 if self.running else 200, self._timer_tick)
 
     def update_label(self):
         self._update_label_safe()
@@ -893,8 +899,20 @@ class TransparentTimer:
             except Exception:
                 pass
 
+    def close(self):
+        self._alarm_generation += 1
+        if self._save_job is not None:
+            self.root.after_cancel(self._save_job)
+        self._flush_settings()
+        self.root.destroy()
+
     def save_settings(self):
-        """Сохраняет настройки в settings.json."""
+        if self._save_job is not None:
+            self.root.after_cancel(self._save_job)
+        self._save_job = self.root.after(300, self._flush_settings)
+
+    def _flush_settings(self):
+        self._save_job = None
         data = {
             "signal_file": self.signal_file,
             "font_size": self.font_size,
@@ -915,8 +933,13 @@ class TransparentTimer:
             "theme_name": self.theme_name,
             "hide_timer": self.hide_timer,
         }
-        with open(self.settings_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+        try:
+            temporary = self.settings_path + ".tmp"
+            with open(temporary, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+            os.replace(temporary, self.settings_path)
+        except OSError as exc:
+            print(f"Settings save failed: {exc}")
 
     def load_position(self):
         """Загружает позицию таймера из position.json."""
@@ -984,6 +1007,8 @@ class TransparentTimer:
             self.num_plays_entry.delete(0, tk.END)
             self.num_plays_entry.insert(0, str(preset.get("num_plays", 1)))
             self.sound_var.set(preset.get("sound_enabled", True))
+            self.update_num_plays()
+            self.toggle_sound()
             self.apply_settings()
 
     def save_new_preset(self):
