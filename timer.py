@@ -8,6 +8,7 @@ import pygame
 import math
 from core.engine import Countdown
 from core import updater
+from core.audio import ensure_default_alarm
 import queue
 import logging
 from logging.handlers import RotatingFileHandler
@@ -195,7 +196,8 @@ class TransparentTimer:
         self.initial_time = 0
         self.running = False
         self.signal_played = False
-        self.signal_file = os.path.join(BASE_DIR, "alarm.wav")
+        self.default_alarm = ensure_default_alarm(BASE_DIR, CONFIG_DIR)
+        self.signal_file = self.default_alarm
         self.font_size = 33
         self.font_family = "Consolas"
         self.font_weight = "bold"
@@ -221,6 +223,8 @@ class TransparentTimer:
 
         # Загрузка настроек
         self.load_settings()
+        if not os.path.isfile(self.signal_file):
+            self.signal_file = self.default_alarm
         try:
             self.root.style.theme_use(self.theme_name)
             self.update_title_bar_color()
@@ -241,6 +245,7 @@ class TransparentTimer:
         self.root.bind("<ButtonPress-1>", self.start_move)
         self.root.bind("<B1-Motion>", self.do_move)
         self.root.bind("<ButtonRelease-1>", self.stop_move)
+        self.root.report_callback_exception = self.report_callback_exception
 
     def create_custom_title_bar(self):
         """Создаёт кастомную панель заголовка с кнопками меню."""
@@ -897,6 +902,9 @@ class TransparentTimer:
             except Exception:
                 pass
 
+    def report_callback_exception(self, exc_type, value, traceback):
+        logger.error("Tk callback failed", exc_info=(exc_type, value, traceback))
+
     def close(self):
         self._alarm_generation += 1
         if self._save_job is not None:
@@ -912,7 +920,7 @@ class TransparentTimer:
     def _flush_settings(self):
         self._save_job = None
         data = {
-            "signal_file": self.signal_file,
+            "signal_file": "" if self.signal_file == self.default_alarm else self.signal_file,
             "font_size": self.font_size,
             "font_family": self.font_family,
             "font_weight": self.font_weight,
