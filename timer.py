@@ -6,6 +6,7 @@ import tkinter.font as tkfont
 import time, os, sys, json, hashlib, requests, zipfile, io, subprocess, threading, shutil, tempfile
 import pygame
 import math
+from core.engine import Countdown
 
 # Инициализация Pygame для воспроизведения звука
 try:
@@ -178,8 +179,8 @@ class TransparentTimer:
         self.show_clock = True
         self.show_progress = True
         self.hide_timer = False
+        self.engine = Countdown()
         self.paused = False
-        self._deadline = None
         self._remaining_precise = 0.0
         self._alarm_generation = 0
         self.progress_width = 300
@@ -504,6 +505,7 @@ class TransparentTimer:
         self.preset_var = tk.StringVar()
         self.preset_combo = ttk.Combobox(preset_frame, textvariable=self.preset_var, state="readonly", width=10)
         self.update_preset_menu()
+        self.preset_combo.bind("<<ComboboxSelected>>", self.apply_preset)
         self.preset_combo.grid(row=0, column=1, pady=3)
         preset_button_frame = ttk.Frame(preset_frame)
         preset_button_frame.grid(row=0, column=2, padx=10, pady=3)
@@ -716,6 +718,8 @@ class TransparentTimer:
             fg=color
         )
         self.timer_window.attributes("-transparentcolor", self.bg_color)
+        font = tkfont.Font(font=self.timer_label.cget("font"))
+        self.timer_window.geometry(f"{max(300, font.measure('00:00:00') + 16)}x{max(80, font.metrics('linespace') + 12)}")
         if hasattr(self, "progress_window"):
             self.progress_window.configure(bg=self.bg_color)
             self.progress_canvas.configure(bg=self.bg_color)
@@ -727,54 +731,41 @@ class TransparentTimer:
         self.save_settings()
 
     def start_timer(self):
-        """Старт -> Пауза -> Продолжить. Никаких новых потоков отсчёта."""
         if self.running:
             self.pause_timer()
             return
         if self.paused:
-            self.paused = False
-            self.running = True
-            self._deadline = time.monotonic() + self._remaining_precise
+            self._consume_snapshot(self.engine.resume())
         else:
             try:
-                duration = int(self.minutes_entry.get()) * 60 + int(self.seconds_entry.get())
+                minutes = int(self.minutes_entry.get())
+                seconds = int(self.seconds_entry.get())
+                if minutes < 0 or seconds < 0:
+                    raise ValueError()
+                snap = self.engine.start(minutes * 60 + seconds)
             except ValueError:
-                messagebox.showwarning("Время", "Укажите числовые значения минут и секунд.")
-                return
-            if duration <= 0:
-                messagebox.showwarning("Время", "Время должно быть больше нуля.")
+                messagebox.showwarning("Время", "Укажите положительную продолжительность.")
                 return
             self.update_num_plays()
             self._alarm_generation += 1
-            self.initial_time = duration
-            self.time_left = duration
-            self._remaining_precise = float(duration)
-            self._deadline = time.monotonic() + duration
-            self.signal_played = False
-            self.running = True
+            self._consume_snapshot(snap)
         self.start_button.config(text="Пауза")
         self.timer_window.deiconify()
         self._sync_progress_visibility()
-        self._update_label_safe()
 
     def pause_timer(self):
         if not self.running:
             return
-        self._remaining_precise = self._deadline - time.monotonic()
-        self.time_left = math.ceil(self._remaining_precise)
-        self.running = False
-        self.paused = True
-        self.start_button.config(text="Продолжить")
-        self._update_label_safe()
+        self._consume_snapshot(self.engine.pause())
+        if self.paused:
+            self.start_button.config(text="Продолжить")
 
     def stop_timer(self):
-        self.running = False
-        self.paused = False
-        self._deadline = None
+        self.engine.stop()
+        self.running = self.paused = False
         self._alarm_generation += 1
         self._remaining_precise = 0.0
-        self.time_left = 0
-        self.initial_time = 0
+        self.time_left = self.initial_time = 0
         self.signal_played = False
         self.start_button.config(text="Старт")
         self._sync_progress_visibility()
@@ -823,22 +814,27 @@ class TransparentTimer:
         except (pygame.error, OSError) as exc:
             print(f"Ошибка звука: {exc}")
 
+    def _consume_snapshot(self, snap):
+        self.running = snap.state == "running"
+        self.paused = snap.state == "paused"
+        self._remaining_precise = snap.remaining
+        self.time_left = snap.seconds
+        self.initial_time = snap.duration
+        self.signal_played = self.engine.signaled
+        if snap.finished:
+            self.stop_timer()
+            return
+        if snap.expired:
+            threading.Thread(
+                target=self._play_alarm_sequence,
+                args=(self._alarm_generation,), daemon=True
+            ).start()
+        if self.running or self.paused:
+            self._update_label_safe()
+
     def _timer_tick(self):
-        """Один цикл Tk after(50), основан на монотонном времени."""
         if self.running:
-            remaining = self._deadline - time.monotonic()
-            if remaining <= -300:
-                self.stop_timer()
-            else:
-                self._remaining_precise = remaining
-                self.time_left = math.ceil(remaining)
-                if remaining <= 0 and not self.signal_played:
-                    self.signal_played = True
-                    generation = self._alarm_generation
-                    threading.Thread(
-                        target=self._play_alarm_sequence, args=(generation,), daemon=True
-                    ).start()
-                self._update_label_safe()
+            self._consume_snapshot(self.engine.tick())
         elif not self.paused:
             self.update_clock()
         self.root.after(50 if self.running else 200, self._timer_tick)
@@ -967,9 +963,18 @@ class TransparentTimer:
         screen_h = self.timer_window.winfo_screenheight()
         x = screen_w // 2 - 150
         y = screen_h // 2 - 40
-        self.timer_window.geometry(f"300x80+{x}+{y}")
+        self.timer_window.geometry(f"+{x}+{y}")
         self.timer_pos = {"x": x, "y": y}
         self.save_position()
+        px = screen_w // 2 - self.progress_width // 2
+        py = screen_h // 2 + 52
+        self.progress_window.geometry(f"+{px}+{py}")
+        self.progress_pos = {"x": px, "y": py}
+        try:
+            with open(self.progress_position_path, "w", encoding="utf-8") as file:
+                json.dump(self.progress_pos, file)
+        except OSError:
+            pass
 
     def load_presets(self):
         """Загружает пресеты из presets.json или использует дефолтные."""
