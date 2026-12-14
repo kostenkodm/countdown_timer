@@ -19,21 +19,41 @@ function Install-WinGetPackage([string]$Id) {
     }
 }
 
-function Find-Python {
-    $paths = @()
-    $py = Get-Command py.exe -ErrorAction SilentlyContinue
-    if ($py) {
-        $resolved = & $py.Source -3.13 -c "import sys; print(sys.executable)" 2>$null
-        if ($LASTEXITCODE -eq 0 -and $resolved) { $paths += ($resolved | Select-Object -Last 1) }
+function Test-Python([string]$Path) {
+    if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    # A stale Store installation or copied venv must not abort discovery in PS 5.1.
+    $ErrorActionPreference = 'Continue'
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        & $Path -c "import sys, tkinter, venv, ensurepip; assert sys.version_info[:2] == (3, 13)" 2>$null | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
     }
+}
+
+function Find-Python {
+    $paths = @(
+        "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe",
+        "$env:ProgramFiles\Python313\python.exe"
+    )
     $command = Get-Command python.exe -ErrorAction SilentlyContinue
     if ($command) { $paths += $command.Source }
-    $paths += "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe"
-    $paths += "$env:ProgramFiles\Python313\python.exe"
     foreach ($path in $paths) {
-        if ($path -and (Test-Path -LiteralPath $path) -and $path -notlike '*\Microsoft\WindowsApps\python.exe') {
-            & $path -c "import sys, tkinter, venv; assert sys.version_info[:2] == (3, 13)" 2>$null
-            if ($LASTEXITCODE -eq 0) { return $path }
+        if ($path -notlike '*\Microsoft\WindowsApps\python.exe' -and (Test-Python $path)) { return $path }
+    }
+    $py = Get-Command py.exe -ErrorAction SilentlyContinue
+    if ($py) {
+        $ErrorActionPreference = 'Continue'
+        $PSNativeCommandUseErrorActionPreference = $false
+        try {
+            $resolved = & $py.Source -3.13 -c "import sys; print(sys.executable)" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $resolved) {
+                $path = $resolved | Select-Object -Last 1
+                if (Test-Python $path) { return $path }
+            }
+        } catch {
+            # Continue to the installer if the launcher points at a missing interpreter.
         }
     }
     return $null
@@ -52,12 +72,25 @@ function Find-ISCC {
     return $null
 }
 
-$BasePython = Find-Python
-if (!$BasePython -and $InstallTools) {
-    Install-WinGetPackage 'Python.Python.3.13'
+$Python = Join-Path $PWD '.venv\Scripts\python.exe'
+if (Test-Python $Python) {
+    Write-Host "Using existing virtual environment: $Python"
+} else {
     $BasePython = Find-Python
+    if (!$BasePython -and $InstallTools) {
+        Install-WinGetPackage 'Python.Python.3.13'
+        $BasePython = Find-Python
+    }
+    if (!$BasePython) { throw 'Python 3.13 with Tk is required. Run again with -InstallTools or install Python 3.13 from python.org.' }
+    if (Test-Path .venv) {
+        if (!$InstallTools) { throw 'Existing .venv is not usable. Rerun with -InstallTools to back it up and recreate it.' }
+        $Backup = ".venv.backup-$(Get-Date -Format yyyyMMdd-HHmmss)-$PID"
+        Move-Item -LiteralPath .venv -Destination $Backup
+        Write-Host "Previous environment preserved at $Backup"
+    }
+    & $BasePython -m venv .venv
+    if ($LASTEXITCODE -ne 0 -or !(Test-Python $Python)) { throw 'venv creation failed' }
 }
-if (!$BasePython) { throw 'Python 3.13 with Tk is required. Run again with -InstallTools.' }
 
 $ISCC = $null
 if ($Installer) {
@@ -69,13 +102,6 @@ if ($Installer) {
     if (!$ISCC) { throw 'Inno Setup 6 is required. Run again with -InstallTools.' }
 }
 
-$Python = Join-Path $PWD '.venv\Scripts\python.exe'
-if (!(Test-Path $Python)) {
-    & $BasePython -m venv .venv
-    if ($LASTEXITCODE) { throw 'venv failed' }
-}
-& $Python -c "import sys, tkinter; assert sys.version_info[:2] == (3, 13)"
-if ($LASTEXITCODE) { throw 'Existing .venv is incompatible. Rename it and rerun.' }
 & $Python -m pip install -r requirements-build.txt
 if ($LASTEXITCODE) { throw 'pip failed' }
 & $Python -m unittest discover -s tests -v
