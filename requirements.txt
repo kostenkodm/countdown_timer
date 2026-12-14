@@ -1,3 +1,5 @@
 ttkbootstrap>=1.10,<2
 pygame>=2.6,<3
 requests>=2.32,<3
+pystray>=0.19,<1
+Pillow>=10,<13
