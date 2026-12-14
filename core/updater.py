@@ -1,5 +1,6 @@
 """Network and installer operations; no Tk calls in worker threads."""
 import os
+import hashlib
 import re
 import shutil
 import tempfile
@@ -11,6 +12,7 @@ import requests
 REPO = "https://github.com/kostenkodm/countdown_timer"
 VERSION_URL = REPO + "/raw/main/version.json"
 INSTALLER_URL = REPO + "/releases/latest/download/TransparentTimerSetup.exe"
+HASH_URL = REPO + "/releases/latest/download/sha256sum.txt"
 
 
 def remote_version():
@@ -57,7 +59,21 @@ def download_installer(report, cancelled):
         with target.open("rb") as file:
             if file.read(2) != b"MZ":
                 raise ValueError("Downloaded file is not a Windows executable")
-        return target
+        manifest = requests.get(HASH_URL, timeout=(5, 10), headers={"Cache-Control": "no-cache"})
+        verified = False
+        if manifest.status_code != 404:
+            manifest.raise_for_status()
+            expected = manifest.text.strip().split()[0].lower()
+            if not re.fullmatch(r"[0-9a-f]{64}", expected):
+                raise ValueError("Invalid SHA-256 manifest")
+            with target.open("rb") as file:
+                actual = hashlib.file_digest(file, "sha256").hexdigest()
+            if actual != expected:
+                raise ValueError("Installer SHA-256 mismatch")
+            verified = True
+        if cancelled.is_set():
+            raise InterruptedError("Download cancelled")
+        return target, verified
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
