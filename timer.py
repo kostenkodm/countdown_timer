@@ -279,6 +279,7 @@ class TransparentTimer:
         self.tray = Tray(os.path.join(BASE_DIR, 'clock.ico'), self.hotkey_events)
         self.tray.start()
         self.root.after(100, self._poll_hotkeys)
+        self.root.after_idle(self.restore_overlays)
 
     def create_custom_title_bar(self):
         """Создаёт кастомную панель заголовка с кнопками меню."""
@@ -720,6 +721,7 @@ class TransparentTimer:
         self.start_button.pack(side="left", padx=3)
         ttk.Button(button_frame, text="Стоп", command=self.stop_timer, width=13).pack(side="left", padx=3)
         ttk.Button(button_frame, text="Сброс поз.", command=self.reset_timer_position, width=12, style="danger.TButton").pack(side="left", padx=3)
+        ttk.Button(button_frame, text="Экраны", command=self.open_monitor_settings).pack(side="left", padx=3)
 
         # Блок чекбоксов
         bottom_frame = ttk.Frame(main_frame)
@@ -952,9 +954,7 @@ class TransparentTimer:
         self.bg_color = "white" if self.bg_var.get() == "Белый" else "black"
         self.timer_window.attributes("-alpha", self.opacity)
         self.timer_window.configure(bg=self.bg_color)
-        color = self.fg_negative if self.time_left < 0 else (
-            self.fg_idle if not self.running and not self.paused else self.fg_positive
-        )
+        color = self._active_color() if self.running or self.paused else self.fg_idle
         self.timer_label.config(
             bg=self.bg_color, font=(self.font_family, self.font_size, self.font_weight),
             fg=color
@@ -1291,18 +1291,89 @@ class TransparentTimer:
         except Exception:
             pass
 
+    def restore_overlays(self):
+        try:
+            areas = windows.monitors()
+            for window, position, size in (
+                (self.timer_window, self.timer_pos, (max(300, self.timer_label.winfo_reqwidth()), max(80, self.timer_label.winfo_reqheight()))),
+                (self.progress_window, self.progress_pos, self._progress_dimensions()),
+            ):
+                if position:
+                    x, y = windows.fit_position(position["x"], position["y"], *size, areas)
+                    windows.move(window, x, y)
+                    position.update(x=x, y=y)
+        except Exception:
+            logger.exception("Monitor restoration failed")
+
+    def open_monitor_settings(self):
+        try:
+            areas = windows.monitors()
+        except Exception:
+            logger.exception("Monitor enumeration failed")
+            areas = []
+        if not areas:
+            messagebox.showwarning("Экраны", "Не удалось получить список мониторов.")
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Размещение индикаторов")
+        dialog.attributes("-topmost", True)
+        dialog.grab_set()
+        labels = [f"{i+1}: {r-l}×{b-t} ({l}, {t})" + (" основной" if primary else "") for i, (l,t,r,b,primary) in enumerate(areas)]
+        rows = []
+        for row, (title, window) in enumerate((("Цифры", self.timer_window), ("Полоска", self.progress_window))):
+            ttk.Label(dialog, text=title).grid(row=row*2, column=0, padx=10, pady=6, sticky="w")
+            monitor = ttk.Combobox(dialog, values=labels, state="readonly", width=36)
+            monitor.grid(row=row*2, column=1, padx=10, pady=6)
+            monitor.current(0)
+            anchor = ttk.Combobox(dialog, values=("Центр", "Сверху", "Снизу", "Слева", "Справа"), state="readonly")
+            anchor.grid(row=row*2+1, column=1, padx=10, pady=4, sticky="w")
+            anchor.current(0)
+            rows.append((window, monitor, anchor))
+        def apply():
+            for window, monitor, anchor in rows:
+                l,t,r,b,_ = areas[monitor.current()]
+                if window is self.progress_window:
+                    w,h = self._progress_dimensions()
+                else:
+                    w,h = max(300, self.timer_label.winfo_reqwidth()+16), max(80, self.timer_label.winfo_reqheight()+12)
+                x,y = l+(r-l-w)//2, t+(b-t-h)//2
+                edge = anchor.get()
+                if edge == "Сверху": y = t+4
+                if edge == "Снизу": y = b-h-4
+                if edge == "Слева": x = l+4
+                if edge == "Справа": x = r-w-4
+                windows.move(window, x, y)
+                position = {"x": x, "y": y}
+                if window is self.timer_window:
+                    self.timer_pos = position
+                    path = self.position_path
+                else:
+                    self.progress_pos = position
+                    path = self.progress_position_path
+                try:
+                    with open(path, "w", encoding="utf-8") as file:
+                        json.dump(position, file)
+                except OSError:
+                    logger.exception("Position save failed")
+            dialog.destroy()
+        ttk.Button(dialog, text="Разместить", command=apply).grid(row=4, column=0, columnspan=2, pady=12)
+
     def reset_timer_position(self):
         """Сбрасывает позицию окна таймера в центр экрана."""
         screen_w = self.timer_window.winfo_screenwidth()
         screen_h = self.timer_window.winfo_screenheight()
         x = screen_w // 2 - 150
         y = screen_h // 2 - 40
-        self.timer_window.geometry(f"+{x}+{y}")
+        windows.move(self.timer_window, x, y)
         self.timer_pos = {"x": x, "y": y}
-        self.save_position()
+        try:
+            with open(self.position_path, "w", encoding="utf-8") as file:
+                json.dump(self.timer_pos, file)
+        except OSError:
+            logger.exception("Position reset failed")
         px = screen_w // 2 - self.progress_width // 2
         py = screen_h // 2 + 52
-        self.progress_window.geometry(f"+{px}+{py}")
+        windows.move(self.progress_window, px, py)
         self.progress_pos = {"x": px, "y": py}
         try:
             with open(self.progress_position_path, "w", encoding="utf-8") as file:
@@ -1346,6 +1417,13 @@ class TransparentTimer:
             self.num_plays_entry.delete(0, tk.END)
             self.num_plays_entry.insert(0, str(preset.get("num_plays", 1)))
             self.sound_var.set(preset.get("sound_enabled", True))
+            for key in ("font_family", "font_weight", "fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical", "progress_width", "progress_thickness", "progress_opacity", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds", "target_time", "sequence_text"):
+                if key in preset:
+                    setattr(self, key, preset[key])
+            if not self.running and not self.paused and preset.get("mode") in self.mode_combo["values"]:
+                self.mode_var.set(preset["mode"])
+                self.on_mode_change()
+            self._resize_progress()
             self.update_num_plays()
             self.toggle_sound()
             self.apply_settings()
@@ -1361,7 +1439,8 @@ class TransparentTimer:
                 "opacity": self.opacity,
                 "bg_color": self.bg_color,
                 "num_plays": self.num_plays,
-                "sound_enabled": self.sound_enabled
+                "sound_enabled": self.sound_enabled,
+                **{key: getattr(self, key) for key in ("mode", "target_time", "sequence_text", "font_family", "font_weight", "fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical", "progress_width", "progress_thickness", "progress_opacity", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds")}
             }
             self.presets[name] = preset
             self.save_presets()
