@@ -1,0 +1,30 @@
+name: Windows build
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Test and build
+        shell: pwsh
+        run: ./scripts/build.ps1 -Installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TransparentTimer-Windows
+          path: |
+            dist/TransparentTimer.exe
+            dist/TransparentTimerSetup.exe
+          if-no-files-found: error
