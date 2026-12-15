@@ -105,3 +105,13 @@ def enable_dpi_awareness():
             fn.argtypes = (ctypes.c_void_p,)
             fn.restype = wintypes.BOOL
             fn(ctypes.c_void_p(-4))  # Per-monitor v2; before creating any HWND.
+
+
+def monitor_index(x, y, width, height, areas):
+    """Prefer the work area with the largest overlap with an overlay."""
+    if not areas:
+        return 0
+    def overlap(area):
+        l,t,r,b,_ = area
+        return max(0, min(x+width,r)-max(x,l))*max(0,min(y+height,b)-max(y,t))
+    return max(range(len(areas)), key=lambda i: overlap(areas[i]))

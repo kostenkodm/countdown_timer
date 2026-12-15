@@ -25,7 +25,7 @@ class Tray:
             def command(action):
                 return lambda icon, item: self.events.put(("action", action))
             menu = pystray.Menu(
-                pystray.MenuItem("Настройки и пресеты", command("show_panel"), default=True),
+                pystray.MenuItem("Показать окно", command("show_panel"), default=True),
                 pystray.MenuItem("Старт / Пауза / Продолжить", command("toggle")),
                 pystray.MenuItem("Стоп", command("stop")),
                 pystray.MenuItem("Показать / скрыть индикаторы", command("visibility")),

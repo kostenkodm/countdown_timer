@@ -205,6 +205,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self._save_job = None
         self.root.protocol('WM_DELETE_WINDOW', self.close)
         self.root._close_application = self.close
+        self.version = VERSION
         self.root.title(f"Таймер - {VERSION}")
         self.root.attributes("-topmost", True)
         self.settings_path = os.path.join(CONFIG_DIR, "settings.json")
@@ -316,31 +317,21 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.root.after_idle(self.restore_overlays)
 
     def create_custom_title_bar(self):
-        """Создаёт кастомную панель заголовка с кнопками меню."""
-        self.title_bar = tk.Frame(self.root, bg="#F0F0F0", height=30)
+        self.title_bar = tk.Frame(self.root, bg="#F0F0F0")
         self.title_bar.pack(fill="x")
+        self.title_label = tk.Label(self.title_bar, text="Прозрачный таймер",
+            bg="#F0F0F0", fg="#333333", font=("Segoe UI", 11, "bold"))
+        self.title_label.pack(side="left", padx=12, pady=8)
+        self.close_button = tk.Button(self.title_bar, text="✕", command=self.close,
+            bg="#F0F0F0", fg="#333333", font=("Segoe UI", 11), bd=0, padx=8)
+        self.close_button.pack(side="right", padx=3)
+        ttk.Button(self.title_bar, text="−", command=self.hide_panel, width=3,
+                   bootstyle="secondary-outline").pack(side="right", padx=3)
+        ttk.Button(self.title_bar, text="⚙", command=self.show_settings, width=3,
+                   bootstyle="secondary-outline").pack(side="right", padx=3)
 
-        # Кнопка "Кастомизация"
-        self.customize_btn = ttk.Button(self.title_bar, text="Тема", style="secondary.TButton", command=self.open_theme_selection, width=5)
-        self.customize_btn.pack(side="left", padx=5, pady=5)
-
-        # Кнопка "Обновления"
-        self.update_btn = ttk.Button(self.title_bar, text="Обновить", style="secondary.TButton", command=lambda: check_for_updates(self.root), width=5)
-        self.update_btn.pack(side="left", padx=5, pady=5)
-
-        # Кнопка "Справка"
-        self.help_btn = ttk.Button(self.title_bar, text="?", style="secondary.TButton", command=self.show_info, width=2)
-        self.help_btn.pack(side="left", padx=5, pady=5)
-
-        # Метка с названием
-        self.title_label = tk.Label(self.title_bar, text=f"Таймер - {VERSION}", bg="#F0F0F0", fg="#333333", font=("Segoe UI", 10))
-        self.title_label.pack(side="left", padx=10, pady=5)
-
-        # Кнопка закрытия
-        self.close_button = tk.Button(self.title_bar, text="✕", command=self.close, bg="#F0F0F0", fg="#FF0000", font=("Segoe UI", 10), bd=0, padx=5, pady=2)
-        self.close_button.pack(side="right", padx=5)
-        ttk.Button(self.title_bar, text="Клавиши", command=self.open_hotkey_settings, style="secondary.TButton").pack(side="left", padx=3)
-        ttk.Button(self.title_bar, text="−", command=self.hide_panel, width=2).pack(side="right", padx=2)
+    def open_updates(self):
+        check_for_updates(self.root)
 
     def hide_panel(self):
         if not self.tray.ready.is_set():
@@ -399,7 +390,8 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             minutes, remainder = divmod(max(1, total + seconds), 60)
             for entry, value in ((self.minutes_entry, minutes), (self.seconds_entry, remainder)):
                 entry.delete(0, tk.END)
-                entry.insert(0, str(value))
+                entry.insert(0, f"{value:02d}")
+            self.save_settings()
 
     def toggle_overlays(self):
         self.overlays_hidden = not self.overlays_hidden
@@ -626,6 +618,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             color = self.fg_idle
         label = f"{sign}{minutes:02d}:{seconds:02d}"
         self._render_text(label, color)
+        self._refresh_panel_time(label)
         self._draw_progress()
 
     def update_num_plays(self):

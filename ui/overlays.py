@@ -156,6 +156,7 @@ class OverlayMixin:
             return
         text = time.strftime("%H:%M:%S") if self.show_clock or self.mode == "Часы" else "00:00"
         self._render_text(text, self.fg_idle)
+        self._refresh_panel_time()
         self._refresh_timer_visibility()
         self._sync_progress_visibility()
 
@@ -198,12 +199,3 @@ class OverlayMixin:
         self._draw_progress(force=True)
         self.edit_button.configure(text="Готово" if self.edit_overlays else "Размещение")
 
-    def meeting_mode(self):
-        self.edit_overlays = False
-        self.edit_button.configure(text="Размещение")
-        self.overlays_hidden = False
-        self.timer_locked = self.progress_locked = True
-        self._apply_locks()
-        self._refresh_timer_visibility()
-        self._sync_progress_visibility()
-        self.hide_panel()
