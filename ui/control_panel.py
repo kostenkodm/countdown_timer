@@ -57,9 +57,9 @@ class ControlPanelMixin:
         action_row = ttk.Frame(main_frame)
         action_row.pack(fill="x", pady=(2,6))
         action_row.columnconfigure((0,1), weight=1, uniform="action")
-        self.start_button = ttk.Button(action_row, text="Старт", command=self.start_timer, bootstyle="success", padding=(10,10))
-        self.start_button.grid(row=0,column=0,sticky="ew",padx=(0,3))
-        ttk.Button(action_row, text="Стоп", command=self.stop_timer, bootstyle="secondary-outline", padding=(10,10)).grid(row=0,column=1,sticky="ew",padx=(3,0))
+        self.start_button = ttk.Button(action_row, text="Старт", command=self.start_timer, bootstyle="success")
+        self.start_button.grid(row=0,column=0,sticky="ew",padx=(0,3),ipady=7)
+        ttk.Button(action_row, text="Стоп", command=self.stop_timer, bootstyle="secondary-outline").grid(row=0,column=1,sticky="ew",padx=(3,0),ipady=7)
 
         adjust_row = ttk.Frame(main_frame)
         adjust_row.pack(fill="x", pady=(0,8))
@@ -216,7 +216,9 @@ class ControlPanelMixin:
             if self.panel_time.cget("text") != label:
                 self.panel_time.configure(text=label)
             style = "warning" if self.paused else ("danger" if active and self.time_left < 0 else ("success" if active else "default"))
-            self.panel_time.configure(bootstyle=style)
+            if getattr(self, "_panel_time_style", None) != style:
+                self.panel_time.configure(bootstyle=style)
+                self._panel_time_style = style
         if getattr(self,"_panel_editable",None) != editable:
             self._panel_editable = editable
             for button in self.quick_time_buttons:
