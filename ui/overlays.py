@@ -167,6 +167,7 @@ class OverlayMixin:
         self.opacity = float(self.opacity_scale.get())
         self._render_text(force=True)
         self._draw_progress(force=True)
+        self.refresh_preview()
         self.font_value_label.configure(text=str(self.font_size))
         self.opacity_value_label.configure(text=f"{round(self.opacity*100)}%")
         self.save_settings()
@@ -198,6 +199,7 @@ class OverlayMixin:
         self._sync_progress_visibility()
         self._draw_progress(force=True)
         self.edit_button.configure(text="Готово" if self.edit_overlays else "Размещение")
+        self.screen_edit_button.configure(text="Завершить размещение" if self.edit_overlays else "Показать для размещения")
         if hasattr(self,"control_vars"):
             for key in ("timer_locked","progress_locked"):
                 self.control_vars[key].set(getattr(self,key))

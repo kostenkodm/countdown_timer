@@ -134,7 +134,11 @@ class ControlPanelMixin(PagesMixin):
             fraction = 0
         if active and self._remaining_precise < 0:
             fraction = min(100,-100*self._remaining_precise/max(1,self.overtime_seconds))
-        self.panel_progress.configure(value=fraction,style=({"normal":"Horizontal.TProgressbar","warning":"Warning.Horizontal.TProgressbar","critical":"Critical.Horizontal.TProgressbar","overtime":"Danger.Horizontal.TProgressbar"}[self._active_phase()] if active else "Horizontal.TProgressbar"))
+        progress_style={"normal":"Horizontal.TProgressbar","warning":"Warning.Horizontal.TProgressbar","critical":"Critical.Horizontal.TProgressbar","overtime":"Danger.Horizontal.TProgressbar"}[self._active_phase()] if active else "Horizontal.TProgressbar"
+        progress_key=(round(fraction,1),progress_style)
+        if getattr(self,"_panel_progress_key",None)!=progress_key:
+            self.panel_progress.configure(value=fraction,style=progress_style)
+            self._panel_progress_key=progress_key
         editable = not active and self.mode == "Обратный отсчёт"
         if editable:
             self.panel_time.grid_remove()

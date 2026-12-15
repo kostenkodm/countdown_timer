@@ -1,6 +1,5 @@
 """Persistent pages in one window. No settings Toplevels."""
 import os
-import sys
 import tkinter as tk
 from tkinter import colorchooser, font as tkfont, messagebox
 from PIL import Image, ImageTk
@@ -13,7 +12,7 @@ class PagesMixin:
     def build_navigation(self):
         self.root.resizable(True,True)
         self.root.minsize(640,500)
-        self.root.geometry("760x660")
+        self.root.geometry(f"760x{min(660,max(500,self.root.winfo_screenheight()-100))}")
         shell = ttk.Frame(self.root)
         shell.pack(fill="both",expand=True,padx=12,pady=(8,0))
         self.sidebar = ttk.Frame(shell,style="Sidebar.TFrame",padding=8)
@@ -223,7 +222,8 @@ class PagesMixin:
         row=ttk.Frame(frame)
         row.pack(fill="x",pady=5)
         ttk.Label(row,text="Предпросмотр остатка").pack(side="left")
-        self.preview_percent=getattr(self,"preview_percent",tk.DoubleVar(value=65))
+        if not hasattr(self,"preview_percent"):
+            self.preview_percent=tk.DoubleVar(value=65)
         ttk.Scale(row,from_=0,to=100,variable=self.preview_percent,command=lambda v:self.refresh_preview(),length=110).pack(side="right")
         ttk.Button(row,text="Фон",command=self.toggle_preview_background).pack(side="right",padx=5)
 
@@ -283,8 +283,14 @@ class PagesMixin:
         for title,key in (("Блокировать цифры","timer_locked"),("Блокировать полоску","progress_locked")):
             var=tk.BooleanVar(value=getattr(self,key));self.control_vars[key]=var
             ttk.Checkbutton(s,text=title,variable=var,command=lambda k=key,v=var:self.set_lock(k,v.get())).pack(anchor="w",pady=4)
-        ttk.Button(s,text="Показать для размещения",command=self.toggle_edit_overlays).pack(fill="x",pady=4)
-        ttk.Button(s,text="Сбросить расположение",command=self.reset_timer_position).pack(fill="x",pady=4)
+        self.screen_edit_button=ttk.Button(s,text="Показать для размещения",command=self.toggle_edit_overlays)
+        self.screen_edit_button.pack(fill="x",pady=4)
+        ttk.Button(s,text="Сбросить расположение",command=self.reset_screen_positions).pack(fill="x",pady=4)
+
+    def reset_screen_positions(self):
+        self.reset_timer_position()
+        self.refresh_screen_controls()
+        self.refresh_output_status()
 
     def set_lock(self,key,value):
         setattr(self,key,value)

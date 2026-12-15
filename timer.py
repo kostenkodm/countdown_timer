@@ -92,6 +92,13 @@ def check_for_updates(parent, host=None):
 
     def cancel():
         cancelled.set()
+        while True:
+            try:
+                event,value = messages.get_nowait()
+                if event == "ready":
+                    shutil.rmtree(value[0].parent,ignore_errors=True)
+            except queue.Empty:
+                break
         win.destroy()
 
     def check():
@@ -120,6 +127,7 @@ def check_for_updates(parent, host=None):
     action = ttk.Button(win, text="Обновить", command=start_download, state="disabled")
     action.pack(pady=8)
     ttk.Button(win, text="Отмена", command=cancel).pack()
+    parent._cancel_update = lambda: cancel() if win.winfo_exists() else None
     if host is None:
         win.protocol("WM_DELETE_WINDOW", cancel)
 
@@ -305,6 +313,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         ttk.Button(self.title_bar,text="Светлая / тёмная",command=lambda:self.change_theme("dark" if self.theme_name=="light" else "light")).pack(side="right")
 
     def open_updates(self):
+        self.navigate("updates")
         check_for_updates(self.root,self.update_host)
 
     def hide_panel(self):
@@ -463,6 +472,8 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         )
         if file_path:
             self.signal_file = file_path
+            if hasattr(self,"signal_label"):
+                self.signal_label.configure(text=os.path.basename(self.signal_file))
             self.save_settings()
 
     def play_sound(self):
@@ -574,6 +585,8 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         logger.error("Tk callback failed", exc_info=(exc_type, value, traceback))
 
     def close(self):
+        if hasattr(self.root,"_cancel_update"):
+            self.root._cancel_update()
         self._alarm_generation += 1
         if self.hotkey_service:
             self.hotkey_service.close()
