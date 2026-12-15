@@ -75,7 +75,8 @@ class OverlayMixin:
         self.save_settings()
 
     def _sync_progress_visibility(self):
-        visible = not self.overlays_hidden and (self.edit_overlays or self.show_progress and ( (self.active_mode != "Секундомер" and (self.running or self.paused))))
+        visible = not self.overlays_hidden and (self.edit_overlays or (
+            self.show_progress and self.active_mode not in ("Секундомер", "Часы") and (self.running or self.paused)))
         if visible and not self.progress_window.visible:
             self._draw_progress(force=True)
             self.progress_window.show()

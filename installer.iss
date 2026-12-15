@@ -10,6 +10,9 @@
 #ifndef AppTitle
 #define AppTitle "Прозрачный таймер"
 #endif
+#ifndef AppArguments
+#define AppArguments ""
+#endif
 
 [Setup]
 AppId={#AppIdentity}
@@ -48,21 +51,22 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "dist\TransparentTimer.exe"; DestDir: "{app}"; DestName: "timer.exe"; Flags: ignoreversion
+Source: "dist\installed\timer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "sounds\alarm.wav"; DestDir: "{app}"; Flags: ignoreversion
 Source: "version.json"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#AppTitle}"; Filename: "{app}\timer.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\{#AppTitle}"; Filename: "{app}\timer.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\{#AppTitle}"; Filename: "{app}\timer.exe"; WorkingDir: "{app}"; Parameters: "{#AppArguments}"
+Name: "{autodesktop}\{#AppTitle}"; Filename: "{app}\timer.exe"; WorkingDir: "{app}"; Parameters: "{#AppArguments}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\timer.exe"; Description: "{cm:LaunchProgram,{#AppTitle}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\timer.exe"; Parameters: "{#AppArguments}"; Description: "{cm:LaunchProgram,{#AppTitle}}"; WorkingDir: "{app}"; Parameters: "{#AppArguments}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function InitializeSetup(): Boolean;
 begin
   Result := True;
+  if '{#AppArguments}' = '' then
   if RegKeyExists(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Прозрачный таймер_is1') or
      (IsWin64 and RegKeyExists(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Прозрачный таймер_is1')) then
     if not WizardSilent then

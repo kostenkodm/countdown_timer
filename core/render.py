@@ -59,8 +59,9 @@ def text_image(text, color, face, weight, pixels, outline=0, shadow=False, plate
             font=f, fill=(0,0,0,175), stroke_width=stroke, stroke_fill=(0,0,0,175))
         image = Image.alpha_composite(image, layer.filter(ImageFilter.GaussianBlur(scale)))
     # Anchor with a measured bounding box, not a colored backing surface.
-    draw = ImageDraw.Draw(image)
-    draw.text((x,y), text, font=f, fill=(*_rgb(color),255), stroke_width=stroke, stroke_fill=(0,0,0,255))
+    layer = Image.new("RGBA", image.size)
+    ImageDraw.Draw(layer).text((x,y), text, font=f, fill=(*_rgb(color),255), stroke_width=stroke, stroke_fill=(0,0,0,255))
+    image = Image.alpha_composite(image, layer)
     return image.resize((max(1,round(w/scale)), max(1,round(h/scale))), Image.Resampling.LANCZOS)
 
 def progress_image(length, thickness, fraction, color, vertical=False, reverse=False,

@@ -129,7 +129,7 @@ def check_for_updates(parent):
                     selected_release = value
                     status.set(f"Текущая версия: {VERSION}\nДоступная версия: {value.version}")
                     if updater.is_newer(value.version, VERSION):
-                        if "--preview" in sys.argv or "--portable" in sys.argv:
+                        if "--preview" in sys.argv or "--portable" in sys.argv or (getattr(sys, "frozen", False) and os.path.basename(sys.executable).lower() == "transparenttimer.exe"):
                             action.config(text="Открыть релизы", state="normal", command=lambda: os.startfile(updater.REPO + "/releases"))
                         else:
                             action.config(text="Обновить", state="normal")
@@ -342,6 +342,8 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         if not self.tray.ready.is_set():
             messagebox.showwarning("Трей", "Значок в системном трее недоступен.")
             return
+        if hasattr(self, "settings_window"):
+            self.settings_window.withdraw()
         self.root.withdraw()
 
     def show_panel(self):
@@ -648,10 +650,12 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             self.tray.close()
         if self._save_job is not None:
             self.root.after_cancel(self._save_job)
-        self._flush_settings()
-        for window in (self.timer_window, self.progress_window):
-            window.close()
-        self.root.destroy()
+        try:
+            self._flush_settings()
+        finally:
+            for window in (self.timer_window, self.progress_window):
+                window.close()
+            self.root.destroy()
 
     def load_position(self):
         """Загружает позицию таймера из position.json."""
