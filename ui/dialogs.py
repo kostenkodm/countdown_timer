@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import messagebox, simpledialog, colorchooser
 import tkinter.font as tkfont
-import ttkbootstrap as ttk
+from ui import design as ttk
 import logging
 import json
 from core import windows, hotkeys
@@ -12,7 +12,7 @@ logger = logging.getLogger('TransparentTimer')
 
 class DialogMixin:
     def open_hotkey_settings(self):
-        dialog = tk.Toplevel(self.root)
+        dialog = ttk.Toplevel(self.root)
         dialog.title("Горячие клавиши и блокировка")
         dialog.attributes("-topmost", True)
         dialog.grab_set()
@@ -49,9 +49,9 @@ class DialogMixin:
 
     def open_theme_selection(self):
         """Открывает модальное окно для выбора темы, шрифта и цветов."""
-        theme_win = tk.Toplevel(self.root)
+        theme_win = ttk.Toplevel(self.root)
         theme_win.title("Настройки темы и шрифта")
-        theme_win.geometry("370x525")
+        theme_win.minsize(380, 0)
         theme_win.resizable(False, False)
         theme_win.attributes("-topmost", True)
         theme_win.grab_set()
@@ -59,13 +59,10 @@ class DialogMixin:
 
         # Выбор темы
         ttk.Label(theme_win, text="Выберите тему:").pack(pady=5)
-        theme_var = tk.StringVar(value=self.theme_name)
-        theme_combo = ttk.Combobox(theme_win, textvariable=theme_var, values=[
-            "darkly", "flatly", "cyborg", "litera", "minty", "morph", "pulse", "sandstone",
-            "simplex", "solar", "superhero", "united", "vapor", "yeti"
-        ], state="readonly")
+        theme_var = tk.StringVar(value="Тёмная" if self.theme_name == "dark" else "Светлая")
+        theme_combo = ttk.Combobox(theme_win,textvariable=theme_var,values=("Светлая","Тёмная"),state="readonly")
         theme_combo.pack(pady=5)
-        theme_combo.bind("<<ComboboxSelected>>", lambda e: self.change_theme(theme_var.get()))
+        theme_combo.bind("<<ComboboxSelected>>",lambda e:self.change_theme("dark" if theme_var.get()=="Тёмная" else "light"))
 
         # Выбор шрифта
         ttk.Label(theme_win, text="Выберите шрифт:").pack(pady=5)
@@ -119,7 +116,7 @@ class DialogMixin:
         ttk.Button(theme_win, text="Расширенные параметры", command=lambda: self.open_advanced_visual(theme_win)).pack(pady=6)
 
     def open_advanced_visual(self, parent):
-        dialog = tk.Toplevel(parent)
+        dialog = ttk.Toplevel(parent)
         dialog.title("Расширенные параметры")
         dialog.attributes("-topmost", True)
         previous_grab = parent.grab_current()
@@ -193,9 +190,9 @@ class DialogMixin:
 
     def open_font_dialog(self):
         """Открывает диалог выбора шрифта."""
-        dialog = tk.Toplevel(self.root)
+        dialog = ttk.Toplevel(self.root)
         dialog.title("Выбор шрифта")
-        dialog.geometry("300x220")
+        dialog.minsize(320, 0)
         dialog.resizable(False, False)
         dialog.attributes("-topmost", True)
         dialog.grab_set()
@@ -217,15 +214,9 @@ class DialogMixin:
 
         ttk.Button(dialog, text="Применить", command=apply_font).pack(pady=10)
 
-    def change_theme(self, new_theme):
-        """Смена темы с перерисовкой независимой полоски."""
-        self.theme_name = new_theme
-        try:
-            self.root.style.theme_use(self.theme_name)
-        except Exception:
-            self.theme_name = "flatly"
-            self.root.style.theme_use(self.theme_name)
-        self.update_title_bar_color()
+    def change_theme(self,new_theme):
+        self.theme_name = ttk.normalize_theme(new_theme)
+        self.root.style.theme_use(self.theme_name)
         self.apply_settings()
         self._draw_progress()
         self.save_settings()
@@ -246,7 +237,7 @@ class DialogMixin:
         if not areas:
             messagebox.showwarning("Экраны", "Не удалось получить список мониторов.")
             return
-        dialog = tk.Toplevel(self.root)
+        dialog = ttk.Toplevel(self.root)
         dialog.title("Размещение индикаторов")
         dialog.attributes("-topmost", True)
         dialog.grab_set()

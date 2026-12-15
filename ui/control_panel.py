@@ -1,6 +1,6 @@
 import tkinter as tk
-import ttkbootstrap as ttk
-from ttkbootstrap.tooltip import ToolTip
+from ui import design as ttk
+from ui.design import ToolTip
 
 
 class ControlPanelMixin:
@@ -90,13 +90,14 @@ class ControlPanelMixin:
         self.hide_window_tooltip = ToolTip(hide_button, text="Скрыть панель управления в системный трей. Таймер и полоска останутся на своих экранах. Для возврата нажмите на значок таймера в трее.", wraplength=300)
         ttk.Label(main_frame, text=f"TransparentTimer {self.version}", anchor="center", bootstyle="secondary", font=("Segoe UI",8)).pack(fill="x",pady=(8,0))
 
-        self.settings_window = tk.Toplevel(self.root)
-        self.settings_window.title("Настройки таймера")
+        self.settings_window = ttk.Toplevel(self.root)
+        self.settings_window.title("Настройки")
+        self.settings_window.resizable(False,False)
         self.settings_window.attributes("-topmost", True)
         self.settings_window.protocol("WM_DELETE_WINDOW", self.settings_window.withdraw)
         self.settings_window.withdraw()
         tabs = ttk.Notebook(self.settings_window)
-        tabs.pack(fill="both", expand=True, padx=8, pady=8)
+        tabs.pack(fill="both", expand=True, padx=14, pady=14)
         visual_frame = ttk.Frame(tabs, padding=10)
         tabs.add(visual_frame, text="Цифры")
         ttk.Label(visual_frame, text="Размер шрифта:").grid(row=0, column=0, padx=10, pady=3, sticky="e")
@@ -144,7 +145,7 @@ class ControlPanelMixin:
         ttk.Checkbutton(sound_frame, text="Воспроизводить сигнал", variable=self.sound_var, command=self.toggle_sound).grid(row=1, column=0, columnspan=3, pady=3, sticky="w")
         # Кнопки для выбора и воспроизведения сигнала справа
         ttk.Button(sound_frame, text="Выбрать", command=self.choose_signal, width=9, style="secondary.TButton").grid(row=0, column=2, padx=5, pady=3)
-        ttk.Button(sound_frame, text="▶", command=self.play_sound, width=2, style="secondary.TButton").grid(row=0, column=3, padx=5, pady=3)
+        ttk.Button(sound_frame, text="Тест", command=self.play_sound, width=6, style="secondary.TButton").grid(row=0, column=3, padx=5, pady=3)
 
         tools_frame = ttk.Frame(tabs, padding=10)
         tabs.add(tools_frame, text="Управление")

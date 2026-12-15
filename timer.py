@@ -1,7 +1,6 @@
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox, simpledialog, colorchooser
-import ttkbootstrap as ttk
-from ttkbootstrap.constants import *
+from tkinter import filedialog, messagebox, simpledialog, colorchooser
+from ui import design as ttk
 import tkinter.font as tkfont
 import time, os, sys, json, hashlib, requests, zipfile, io, subprocess, threading, shutil, tempfile
 import pygame
@@ -75,7 +74,7 @@ def check_for_updates(parent):
     if existing is not None and existing.winfo_exists():
         existing.lift()
         return
-    win = tk.Toplevel(parent)
+    win = ttk.Toplevel(parent)
     parent._update_window = win
     win.title("Обновление программы")
     win.geometry("360x210")
@@ -86,7 +85,7 @@ def check_for_updates(parent):
     cancelled = threading.Event()
     selected_release = None
     status = tk.StringVar(value="Проверка версии...")
-    tk.Label(win, textvariable=status, wraplength=330, justify="center").pack(pady=15)
+    ttk.Label(win, textvariable=status, wraplength=330, justify="center").pack(pady=15)
     progress = tk.DoubleVar(value=0)
     ttk.Progressbar(win, variable=progress, maximum=100, length=300).pack(pady=5)
 
@@ -176,27 +175,23 @@ def check_for_updates(parent):
     win.after(100, poll)
 
 
-class InfoDialog(tk.Toplevel):
-    """Окно с информацией о приложении."""
+class InfoDialog(ttk.Toplevel):
     def __init__(self, parent, current_version, latest_version):
         super().__init__(parent)
-        self.title("Информация о приложении")
-        self.configure(bg="#ffffff")
-        self.geometry("360x250")
-        self.resizable(False, False)
-        self.attributes("-topmost", True)
+        self.title("О программе")
+        self.resizable(False,False)
+        self.attributes("-topmost",True)
+        self.transient(parent)
         self.grab_set()
-
-        self.update_idletasks()
-        x = parent.winfo_x() + (parent.winfo_width() - self.winfo_reqheight()) // 2
-        y = parent.winfo_y() + (parent.winfo_height() - self.winfo_reqheight()) // 2
-        self.geometry(f"+{x}+{y}")
-
-        tk.Label(self, text="Прозрачный таймер", font=("Segoe UI", 13, "bold"), fg="#333333", bg="#ffffff").pack(pady=(20, 5))
-        tk.Label(self, text="Разработчик: Костенко Д.М.", font=("Segoe UI", 10), fg="#555555", bg="#ffffff").pack(pady=2)
-        tk.Label(self, text="Репозиторий: github.com/kostenkodm", font=("Segoe UI", 10), fg="#4da6ff", bg="#ffffff", cursor="hand2").pack(pady=2)
-        tk.Label(self, text=f"Текущая версия: {current_version}", font=("Segoe UI", 10), fg="#555555", bg="#ffffff").pack(pady=5)
-        tk.Label(self, text=f"Доступная версия: {latest_version or 'неизвестно'}", font=("Segoe UI", 10), fg="#555555", bg="#ffffff").pack(pady=(0, 15))
+        content = ttk.Frame(self,padding=18)
+        content.pack(fill="both",expand=True)
+        ttk.Label(content,text="Прозрачный таймер",style="Header.TLabel").pack(anchor="w",pady=(0,10))
+        ttk.Label(content,text="Разработчик: Костенко Д.М.").pack(anchor="w",pady=3)
+        ttk.Label(content,text="github.com/kostenkodm/countdown_timer",bootstyle="secondary").pack(anchor="w",pady=3)
+        ttk.Label(content,text=f"Установленная версия: {current_version}").pack(anchor="w",pady=3)
+        self.latest_label = ttk.Label(content,text=f"Доступная версия: {latest_version or 'неизвестно'}")
+        self.latest_label.pack(anchor="w",pady=3)
+        ttk.Button(content,text="Закрыть",command=self.destroy,bootstyle="success").pack(fill="x",pady=(14,0))
 
 class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, PreferencesMixin):
     """Основной класс приложения TransparentTimer."""
@@ -272,29 +267,17 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.num_plays = 1
         self.sound_enabled = True
         self.presets = {}
-        self.theme_name = "flatly"
+        self.theme_name = "light"
 
-        # Скрываем нативный заголовок и создаём кастомный
-        self.root.overrideredirect(True)
-        self.create_custom_title_bar()
-
-        # Настройка стиля
-        self.style = ttk.Style()
-        self.style.configure("Custom.TButton", background="#F0F0F0", foreground="#333333")
-        self.style.configure("Custom.TButtonDark", background="#2F2F2F", foreground="#FFFFFF")
-
-        # Загрузка настроек
+        self.style = self.root.style
         self.load_settings()
         self.engine.overtime = self.overtime_seconds
         if not os.path.isfile(self.signal_file):
             self.signal_file = self.default_alarm
-        try:
-            self.root.style.theme_use(self.theme_name)
-            self.update_title_bar_color()
-        except Exception:
-            self.theme_name = "flatly"
-            self.root.style.theme_use(self.theme_name)
-            self.update_title_bar_color()
+        self.theme_name = ttk.normalize_theme(self.theme_name)
+        self.root.style.theme_use(self.theme_name)
+        self.root.resizable(False, False)
+        self.create_custom_title_bar()
         self.load_position()
         self.load_progress_position()
         self.load_presets()
@@ -305,10 +288,6 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.update_clock()
         self.root.after(50, self._timer_tick)
 
-        # Привязка перемещения только к фрейму, исключая слайдеры и поля ввода
-        self.root.bind("<ButtonPress-1>", self.start_move)
-        self.root.bind("<B1-Motion>", self.do_move)
-        self.root.bind("<ButtonRelease-1>", self.stop_move)
         self.root.report_callback_exception = self.report_callback_exception
         self._start_hotkeys()
         self.tray = Tray(os.path.join(BASE_DIR, 'clock.ico'), self.hotkey_events)
@@ -317,18 +296,11 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.root.after_idle(self.restore_overlays)
 
     def create_custom_title_bar(self):
-        self.title_bar = tk.Frame(self.root, bg="#F0F0F0")
+        self.title_bar = ttk.Frame(self.root,padding=(14,12,14,0))
         self.title_bar.pack(fill="x")
-        self.title_label = tk.Label(self.title_bar, text="Прозрачный таймер",
-            bg="#F0F0F0", fg="#333333", font=("Segoe UI", 11, "bold"))
-        self.title_label.pack(side="left", padx=12, pady=8)
-        self.close_button = tk.Button(self.title_bar, text="✕", command=self.close,
-            bg="#F0F0F0", fg="#333333", font=("Segoe UI", 11), bd=0, padx=8)
-        self.close_button.pack(side="right", padx=3)
-        ttk.Button(self.title_bar, text="−", command=self.hide_panel, width=3,
-                   bootstyle="secondary-outline").pack(side="right", padx=3)
-        ttk.Button(self.title_bar, text="⚙", command=self.show_settings, width=3,
-                   bootstyle="secondary-outline").pack(side="right", padx=3)
+        self.title_label = ttk.Label(self.title_bar,text="Прозрачный таймер",style="Header.TLabel")
+        self.title_label.pack(side="left")
+        ttk.Button(self.title_bar,text="Настройки",command=self.show_settings).pack(side="right")
 
     def open_updates(self):
         check_for_updates(self.root)
@@ -408,44 +380,6 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
                 windows.click_through(window, locked)
             except OSError:
                 logger.exception("Overlay lock failed")
-
-    def start_move(self, event):
-        """Начинает перемещение окна, если клик не на слайдере или поле ввода."""
-        # Проверяем, не кликнули ли на слайдеры или поля ввода
-        widget = self.root.winfo_containing(event.x_root, event.y_root)
-        if widget in (self.title_bar, self.title_label):
-            self._drag_x = event.x
-            self._drag_y = event.y
-
-    def do_move(self, event):
-        """Перемещает окно, если перемещение начато."""
-        if hasattr(self, '_drag_x'):
-            x = self.root.winfo_x() + (event.x - self._drag_x)
-            y = self.root.winfo_y() + (event.y - self._drag_y)
-            self.root.geometry(f"+{x}+{y}")
-
-    def stop_move(self, event):
-        """Останавливает перемещение окна."""
-        if hasattr(self, '_drag_x'):
-            del self._drag_x
-            del self._drag_y
-
-    def update_title_bar_color(self):
-        """Обновляет цвет кастомной панели заголовка в зависимости от темы."""
-        if self.theme_name in ["darkly", "cyborg", "superhero", "vapor"]:
-            color = "#2F2F2F"
-            fg_color = "#FFFFFF"
-            self.style.configure("Custom.TButton", background=color, foreground=fg_color)
-            self.style.configure("Custom.TButtonDark", background=color, foreground=fg_color)
-        else:
-            color = "#F0F0F0"
-            fg_color = "#333333"
-            self.style.configure("Custom.TButton", background=color, foreground=fg_color)
-            self.style.configure("Custom.TButtonDark", background=color, foreground="#FF0000")
-
-        self.title_bar.config(bg=color)
-        self.title_label.config(bg=color, fg=fg_color)
-        self.close_button.config(bg=color, fg="#FF0000" if color == "#F0F0F0" else fg_color)
 
     def on_mode_change(self, event=None):
         if self.running or self.paused:
@@ -692,14 +626,14 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             except queue.Empty:
                 dialog.after(100, poll)
                 return
-            dialog.winfo_children()[-1].config(text=f"Доступная версия: {value}")
+            dialog.latest_label.config(text=f"Доступная версия: {value}")
         threading.Thread(target=worker, daemon=True).start()
         dialog.after(100, poll)
 
 if __name__ == "__main__":
     windows.enable_dpi_awareness()
     """Запускает приложение."""
-    root = ttk.Window(themename="flatly")
+    root = ttk.Window(themename="light")
     icon_path = os.path.join(BASE_DIR, "clock.ico")
     if os.path.exists(icon_path):
         root.iconbitmap(icon_path)
