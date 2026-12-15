@@ -23,6 +23,9 @@ def hwnd(window):
 
 
 def move(window, x, y):
+    if hasattr(window, 'handle'):
+        window.move(x, y)
+        return
     if AVAILABLE:
         window.update_idletasks()
         if user32.SetWindowPos(hwnd(window), None, int(x), int(y), 0, 0, 0x0015):
@@ -31,6 +34,9 @@ def move(window, x, y):
 
 
 def click_through(window, enabled):
+    if hasattr(window, 'set_locked'):
+        window.set_locked(enabled)
+        return True
     if not AVAILABLE:
         return False
     handle = hwnd(window)
@@ -80,3 +86,22 @@ def fit_position(x, y, width, height, areas):
             return x, y
     left, top, right, bottom, _ = areas[0]
     return left + max(0, (right - left - width) // 2), top + max(0, (bottom - top - height) // 2)
+
+
+def dpi_for(window):
+    if AVAILABLE:
+        fn = getattr(user32, "GetDpiForWindow", None)
+        if fn:
+            fn.argtypes = (wintypes.HWND,)
+            fn.restype = wintypes.UINT
+            return fn(window.handle if hasattr(window, "handle") else hwnd(window)) or 96
+    return 96
+
+
+def enable_dpi_awareness():
+    if AVAILABLE:
+        fn = getattr(user32, "SetProcessDpiAwarenessContext", None)
+        if fn:
+            fn.argtypes = (ctypes.c_void_p,)
+            fn.restype = wintypes.BOOL
+            fn(ctypes.c_void_p(-4))  # Per-monitor v2; before creating any HWND.

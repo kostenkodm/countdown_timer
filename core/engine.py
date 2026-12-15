@@ -82,7 +82,13 @@ class Countdown:
             self.deadline = self.clock() + self.remaining
         if self.remaining > 0:
             self.signaled = False
-        return Snapshot(self.state, self.remaining, self.duration, snap.expired)
+            return self.snapshot()
+        expired = snap.expired or not self.signaled
+        self.signaled = True
+        if self.remaining <= -self.overtime:
+            self.stop()
+            return Snapshot("idle", 0.0, 0.0, expired, True)
+        return Snapshot(self.state, self.remaining, self.duration, expired)
 
 
 class Stopwatch:

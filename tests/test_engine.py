@@ -57,6 +57,20 @@ class EngineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.timer.start(value)
 
+    def test_adjust_crosses_zero_while_paused(self):
+        self.timer.start(10)
+        self.timer.pause()
+        self.assertTrue(self.timer.adjust(-11).expired)
+        self.assertFalse(self.timer.adjust(-1).expired)
+        self.assertFalse(self.timer.adjust(20).expired)
+        self.assertTrue(self.timer.adjust(-20).expired)
+
+    def test_extension_after_delayed_tick_does_not_alarm(self):
+        self.timer.start(1)
+        self.clock.now += 2
+        self.assertFalse(self.timer.adjust(60).expired)
+        self.assertFalse(self.timer.tick().expired)
+
     def test_adjust(self):
         self.timer.start(60)
         self.clock.now += 30

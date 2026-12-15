@@ -43,6 +43,8 @@ class Hotkeys:
         self.events = events
         self.stop_event = threading.Event()
         self.thread = None
+        self.thread_id = None
+        self.queue_ready = threading.Event()
 
     def start(self):
         if os.name != "nt":
@@ -53,11 +55,21 @@ class Hotkeys:
     def close(self):
         self.stop_event.set()
         if self.thread and self.thread.is_alive():
+            if self.queue_ready.wait(0.5) and self.thread_id is not None:
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                user32.PostThreadMessageW.argtypes = (wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+                user32.PostThreadMessageW.restype = wintypes.BOOL
+                user32.PostThreadMessageW(self.thread_id, 0x0012, 0, 0)
             self.thread.join(0.5)
 
     def _run(self):
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         registered = {}
+        msg = wintypes.MSG()
+        # Ensure this thread has a message queue before accepting WM_QUIT.
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
+        self.thread_id = ctypes.WinDLL("kernel32").GetCurrentThreadId() & 0xffffffff
+        self.queue_ready.set()
         try:
             for identifier, (action, value) in enumerate(self.bindings.items(), 1):
                 try:
@@ -68,12 +80,12 @@ class Hotkeys:
                         self.events.put(("error", "Hotkey unavailable: " + value))
                 except ValueError as exc:
                     self.events.put(("error", str(exc)))
-            msg = wintypes.MSG()
             while not self.stop_event.is_set():
-                while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
-                    if msg.message == 0x0312 and msg.wParam in registered:
-                        self.events.put(("action", registered[msg.wParam]))
-                self.stop_event.wait(0.025)
+                result = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if result <= 0:
+                    break
+                if msg.message == 0x0312 and msg.wParam in registered:
+                    self.events.put(("action", registered[msg.wParam]))
         finally:
             for identifier in registered:
                 user32.UnregisterHotKey(None, identifier)

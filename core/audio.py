@@ -9,6 +9,9 @@ def ensure_default_alarm(base_dir, config_dir):
     bundled = Path(base_dir) / "alarm.wav"
     if bundled.is_file():
         return str(bundled)
+    source = Path(base_dir) / "sounds" / "alarm.wav"
+    if source.is_file():
+        return str(source)
     path = Path(config_dir) / "default_alarm.wav"
     if not path.exists():
         rate = 22050

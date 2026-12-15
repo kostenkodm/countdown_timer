@@ -122,6 +122,7 @@ class DialogMixin:
         dialog = tk.Toplevel(parent)
         dialog.title("Расширенные параметры")
         dialog.attributes("-topmost", True)
+        previous_grab = parent.grab_current()
         dialog.grab_set()
         flags = {"progress_vertical": "Вертикальная полоска", "progress_reverse": "Обратное направление", "progress_ticks": "Деления 25 / 50 / 75%", "progress_track": "Показывать фон полоски", "progress_rounded": "Скруглённые концы", "progress_smooth": "Плавная анимация", "warning_enabled": "Цветовые пороги", "blink_critical": "Мигание на критическом пороге"}
         variables = {}
@@ -160,7 +161,8 @@ class DialogMixin:
                 self._update_label_safe()
             self.save_settings()
             dialog.destroy()
-            parent.grab_set()
+            if previous_grab is not None and previous_grab.winfo_exists():
+                previous_grab.grab_set()
         ttk.Button(dialog, text="Применить", command=apply).grid(row=12, column=0, columnspan=2, pady=12)
 
     def choose_color(self, color_type):
@@ -265,7 +267,7 @@ class DialogMixin:
                 if window is self.progress_window:
                     w,h = self._progress_dimensions()
                 else:
-                    w,h = max(300, self.timer_label.winfo_reqwidth()+16), max(80, self.timer_label.winfo_reqheight()+12)
+                    w,h = self.timer_window.width, self.timer_window.height
                 x,y = l+(r-l-w)//2, t+(b-t-h)//2
                 edge = anchor.get()
                 if edge == "Сверху": y = t+4
@@ -285,6 +287,8 @@ class DialogMixin:
                         json.dump(position, file)
                 except OSError:
                     logger.exception("Position save failed")
+            self._render_text(force=True)
+            self._draw_progress(force=True)
             dialog.destroy()
         ttk.Button(dialog, text="Разместить", command=apply).grid(row=4, column=0, columnspan=2, pady=12)
 

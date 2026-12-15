@@ -5,23 +5,48 @@ import re
 import shutil
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import requests
 
 REPO = "https://github.com/kostenkodm/countdown_timer"
-VERSION_URL = REPO + "/raw/main/version.json"
-INSTALLER_URL = REPO + "/releases/latest/download/TransparentTimerSetup.exe"
-HASH_URL = REPO + "/releases/latest/download/sha256sum.txt"
+API_URL = "https://api.github.com/repos/kostenkodm/countdown_timer/releases/latest"
+
+
+@dataclass(frozen=True)
+class Release:
+    version: str
+    installer: str
+    manifest: str
+    portable: str = ""
+
+
+def latest_release():
+    response = requests.get(API_URL, timeout=(5, 10), headers={"Accept": "application/vnd.github+json", "Cache-Control": "no-cache"})
+    response.raise_for_status()
+    data = response.json()
+    tag = data["tag_name"]
+    version = tag.removeprefix("v")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Invalid release version")
+    if data.get("draft") or data.get("prerelease"):
+        raise ValueError("Release is not stable")
+    assets = {asset["name"]: asset["browser_download_url"] for asset in data["assets"]}
+    base = REPO + "/releases/download/" + tag + "/"
+    def asset(name, required=True):
+        url = assets.get(name, "")
+        if not url and not required:
+            return ""
+        if url != base + name:
+            raise ValueError("Missing or invalid release asset: " + name)
+        return url
+    return Release(version, asset("TransparentTimerSetup.exe"), asset("sha256sum.txt", False),
+                   asset("timer_portable.zip", False))
 
 
 def remote_version():
-    response = requests.get(VERSION_URL, timeout=(5, 10), headers={"Cache-Control": "no-cache"})
-    response.raise_for_status()
-    version = response.json()["version"]
-    if not isinstance(version, str) or not re.fullmatch(r"\d+(?:\.\d+)*", version):
-        raise ValueError("Invalid version.json")
-    return version
+    return latest_release().version
 
 
 def is_newer(remote, local):
@@ -30,12 +55,13 @@ def is_newer(remote, local):
     return a + [0] * (n - len(a)) > b + [0] * (n - len(b))
 
 
-def download_installer(report, cancelled):
+def download_installer(report, cancelled, release=None):
+    release = release or latest_release()
     folder = Path(tempfile.mkdtemp(prefix="TransparentTimer-update-"))
     target = folder / "TransparentTimerSetup.exe"
     try:
         headers = {"Cache-Control": "no-cache, no-store", "Accept-Encoding": "identity"}
-        with requests.get(INSTALLER_URL, params={"_": int(time.time())},
+        with requests.get(release.installer,
                           headers=headers, stream=True, timeout=(10, 30)) as response:
             response.raise_for_status()
             total = int(response.headers.get("Content-Length") or 0)
@@ -59,11 +85,15 @@ def download_installer(report, cancelled):
         with target.open("rb") as file:
             if file.read(2) != b"MZ":
                 raise ValueError("Downloaded file is not a Windows executable")
-        manifest = requests.get(HASH_URL, timeout=(5, 10), headers={"Cache-Control": "no-cache"})
         verified = False
-        if manifest.status_code != 404:
+        if release.manifest:
+            manifest = requests.get(release.manifest, timeout=(5, 10), headers={"Cache-Control": "no-cache"})
             manifest.raise_for_status()
-            expected = manifest.text.strip().split()[0].lower()
+            lines = [line.split() for line in manifest.text.splitlines()]
+            entries = [parts[0].lower() for parts in lines if len(parts) == 2 and parts[1].lstrip("*") == target.name]
+            if len(entries) != 1:
+                raise ValueError("Missing or ambiguous installer checksum")
+            expected = entries[0]
             if not re.fullmatch(r"[0-9a-f]{64}", expected):
                 raise ValueError("Invalid SHA-256 manifest")
             with target.open("rb") as file:

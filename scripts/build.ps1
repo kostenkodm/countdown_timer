@@ -66,6 +66,7 @@ function Find-ISCC {
     $candidates += "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
     $candidates += "$([Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))\Inno Setup 6\ISCC.exe"
     $candidates += "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+    $candidates += @("$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe", "$env:ProgramFiles\Inno Setup 7\ISCC.exe", "$([Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))\Inno Setup 7\ISCC.exe")
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
     }
@@ -121,9 +122,11 @@ if ($LASTEXITCODE) { throw 'PyInstaller failed' }
 Compress-Archive -Path 'dist\TransparentTimer.exe' -DestinationPath 'dist\timer_portable.zip' -Force
 
 if ($Installer) {
+    & $Python -m PyInstaller --clean --noconfirm --onedir --windowed --name timer --distpath dist/installed --workpath build/installed --icon=clock.ico @Data timer.py
+    if ($LASTEXITCODE) { throw 'Installed application build failed' }
     $Defines = @("/DAppVersion=$Version")
     if ($Preview) {
-        $Defines += @('/DAppIdentity=kostenkodm.TransparentTimer.Preview', '/DAppDirectory={autopf}\TransparentTimerPreview', '/DAppTitle=TransparentTimer Preview')
+        $Defines += @('/DAppIdentity=kostenkodm.TransparentTimer.Preview', '/DAppDirectory={localappdata}\Programs\TransparentTimerPreview', '/DAppTitle=TransparentTimer Preview', '/DAppArguments=--preview')
     }
     & $ISCC @Defines installer.iss
     if ($LASTEXITCODE) { throw 'Inno Setup failed' }

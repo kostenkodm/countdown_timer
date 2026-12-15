@@ -34,9 +34,17 @@ def get_base_dir():
         return sys._MEIPASS
     return os.path.dirname(os.path.abspath(__file__))
 
+def is_preview():
+    return "--preview" in sys.argv or (getattr(sys, "frozen", False) and os.path.basename(os.path.dirname(sys.executable)).lower() == "transparenttimerpreview")
+
+
 def get_config_dir():
     """Создаёт и возвращает директорию для хранения конфигураций в %APPDATA%."""
-    path = os.path.join(os.getenv("APPDATA"), "TransparentTimer")
+    name = "TransparentTimerPreview" if is_preview() else "TransparentTimer"
+    if "--portable" in sys.argv:
+        path = os.path.join(os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else get_base_dir(), "data")
+    else:
+        path = os.path.join(os.getenv("APPDATA") or os.path.expanduser("~"), name)
     os.makedirs(path, exist_ok=True)
     return path
 
@@ -76,6 +84,7 @@ def check_for_updates(parent):
     win.grab_set()
     messages = queue.Queue()
     cancelled = threading.Event()
+    selected_release = None
     status = tk.StringVar(value="Проверка версии...")
     tk.Label(win, textvariable=status, wraplength=330, justify="center").pack(pady=15)
     progress = tk.DoubleVar(value=0)
@@ -87,13 +96,13 @@ def check_for_updates(parent):
 
     def check():
         try:
-            messages.put(("version", updater.remote_version()))
+            messages.put(("version", updater.latest_release()))
         except Exception as exc:
             messages.put(("error", str(exc)))
 
     def download():
         try:
-            path, verified = updater.download_installer(lambda n, t: messages.put(("progress", (n, t))), cancelled)
+            path, verified = updater.download_installer(lambda n, t: messages.put(("progress", (n, t))), cancelled, selected_release)
             if cancelled.is_set():
                 shutil.rmtree(path.parent, ignore_errors=True)
             else:
@@ -114,14 +123,22 @@ def check_for_updates(parent):
     win.protocol("WM_DELETE_WINDOW", cancel)
 
     def poll():
+        nonlocal selected_release
         if not win.winfo_exists():
             return
         try:
             while True:
                 event, value = messages.get_nowait()
                 if event == "version":
-                    status.set(f"Текущая версия: {VERSION}\nДоступная версия: {value}")
-                    action.config(text="Обновить" if updater.is_newer(value, VERSION) else "Переустановить", state="normal")
+                    selected_release = value
+                    status.set(f"Текущая версия: {VERSION}\nДоступная версия: {value.version}")
+                    if updater.is_newer(value.version, VERSION):
+                        if is_preview() or "--portable" in sys.argv or (getattr(sys, "frozen", False) and os.path.basename(sys.executable).lower() == "transparenttimer.exe"):
+                            action.config(text="Открыть релизы", state="normal", command=lambda: os.startfile(updater.REPO + "/releases"))
+                        else:
+                            action.config(text="Обновить", state="normal")
+                    else:
+                        action.config(text="Обновлений нет", state="disabled")
                 elif event == "progress":
                     received, total = value
                     if total:
@@ -205,6 +222,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.paused = False
         self._remaining_precise = 0.0
         self._alarm_generation = 0
+        self._audio_lock = threading.Lock()
         self.progress_width = 300
         self.progress_thickness = 8
         self.progress_opacity = 0.8
@@ -239,7 +257,12 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.font_size = 33
         self.font_family = "Consolas"
         self.font_weight = "bold"
-        self.bg_color = "white"
+        self.outline_width = 0
+        self.text_shadow = False
+        self.text_plate = False
+        self.edit_overlays = False
+        self.last_minutes = 1
+        self.last_seconds = 0
         self.opacity = 0.8
         self.fg_positive = "#00FF00"
         self.fg_negative = "#FF0000"
@@ -323,6 +346,8 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         if not self.tray.ready.is_set():
             messagebox.showwarning("Трей", "Значок в системном трее недоступен.")
             return
+        if hasattr(self, "settings_window"):
+            self.settings_window.withdraw()
         self.root.withdraw()
 
     def show_panel(self):
@@ -387,11 +412,10 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
 
     def _apply_locks(self):
         for window, locked in ((self.timer_window, self.timer_locked), (self.progress_window, self.progress_locked)):
-            if window.winfo_ismapped():
-                try:
-                    windows.click_through(window, locked)
-                except OSError:
-                    logger.exception("Overlay lock failed")
+            try:
+                windows.click_through(window, locked)
+            except OSError:
+                logger.exception("Overlay lock failed")
 
     def start_move(self, event):
         """Начинает перемещение окна, если клик не на слайдере или поле ввода."""
@@ -531,20 +555,24 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             return
         try:
             sound = pygame.mixer.Sound(self.signal_file)
-            for _ in range(self.num_plays):
-                if generation != self._alarm_generation:
-                    break
-                channel = sound.play()
-                if channel is None:
-                    break
-                while channel.get_busy() and generation == self._alarm_generation:
-                    time.sleep(0.05)
-                if generation != self._alarm_generation:
-                    channel.stop()
-                    break
-                time.sleep(0.1)
+            with self._audio_lock:
+                self._play_alarm_locked(sound, generation)
         except (pygame.error, OSError) as exc:
             logger.warning("Audio error: %s", exc)
+
+    def _play_alarm_locked(self, sound, generation):
+        for _ in range(self.num_plays):
+            if generation != self._alarm_generation:
+                break
+            channel = sound.play()
+            if channel is None:
+                break
+            while channel.get_busy() and generation == self._alarm_generation:
+                time.sleep(0.05)
+            if generation != self._alarm_generation:
+                channel.stop()
+                break
+            time.sleep(0.1)
 
     def _consume_snapshot(self, snap):
         self.running = snap.state == "running"
@@ -555,6 +583,8 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.signal_played = self.engine.signaled
         if snap.finished:
             self.stop_timer()
+            if snap.expired:
+                threading.Thread(target=self._play_alarm_sequence, args=(self._alarm_generation,), daemon=True).start()
             return
         if snap.expired:
             if self.active_mode == "Последовательность" and self.stage_queue:
@@ -583,7 +613,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             logger.exception("Timer tick failed")
         finally:
             if self.root.winfo_exists():
-                self.root.after(50 if self.running else 200, self._timer_tick)
+                self.root.after(50 if self.running and self.progress_window.visible and self.progress_smooth else 200, self._timer_tick)
 
     def update_label(self):
         self._update_label_safe()
@@ -595,8 +625,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         if self.active_mode != "Секундомер" and self.running and self.blink_critical and 0 < self._remaining_precise <= self.critical_seconds and int(time.monotonic() * 2) % 2:
             color = self.fg_idle
         label = f"{sign}{minutes:02d}:{seconds:02d}"
-        if self.timer_label.cget("text") != label or self.timer_label.cget("fg") != color:
-            self.timer_label.config(text=label, fg=color)
+        self._render_text(label, color)
         self._draw_progress()
 
     def update_num_plays(self):
@@ -625,15 +654,20 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             self.tray.close()
         if self._save_job is not None:
             self.root.after_cancel(self._save_job)
-        self._flush_settings()
-        self.root.destroy()
+        try:
+            self._flush_settings()
+        finally:
+            for window in (self.timer_window, self.progress_window):
+                window.close()
+            self.root.destroy()
 
     def load_position(self):
         """Загружает позицию таймера из position.json."""
         if os.path.exists(self.position_path):
             try:
                 with open(self.position_path, "r", encoding="utf-8") as f:
-                    self.timer_pos = json.load(f)
+                    p = json.load(f)
+                self.timer_pos = {"x": int(p["x"]), "y": int(p["y"])}
             except Exception:
                 self.timer_pos = None
 
@@ -644,10 +678,10 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             y = self.timer_window.winfo_y()
             data = {"x": x, "y": y}
             self.timer_pos = data
-            with open(self.position_path, "w", encoding="utf-8") as f:
-                json.dump(data, f)
+            self._write_position(self.position_path, data)
+            self._render_text(force=True)
         except Exception:
-            pass
+            logger.exception("Timer position save failed")
 
     def show_info(self):
         result = queue.Queue()
@@ -670,6 +704,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         dialog.after(100, poll)
 
 if __name__ == "__main__":
+    windows.enable_dpi_awareness()
     """Запускает приложение."""
     root = ttk.Window(themename="flatly")
     icon_path = os.path.join(BASE_DIR, "clock.ico")
