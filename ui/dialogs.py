@@ -126,7 +126,7 @@ class DialogMixin:
         for row, (key, label) in enumerate(flags.items()):
             variables[key] = tk.BooleanVar(value=getattr(self, key))
             ttk.Checkbutton(dialog, text=label, variable=variables[key]).grid(row=row, column=0, columnspan=2, sticky="w", padx=12, pady=2)
-        numbers = {"warning_seconds": "Предупреждение, сек", "critical_seconds": "Критический порог, сек", "overtime_seconds": "Превышение, сек"}
+        numbers = {"warning_percent": "Предупреждение, % остатка", "critical_percent": "Критический порог, % остатка", "overtime_seconds": "Превышение, сек"}
         entries = {}
         for row, (key, label) in enumerate(numbers.items(), len(flags)):
             ttk.Label(dialog, text=label).grid(row=row, column=0, padx=12, pady=3, sticky="w")
@@ -142,10 +142,10 @@ class DialogMixin:
         def apply():
             try:
                 values = {key: int(var.get()) for key, var in entries.items()}
-                if not (0 <= values["critical_seconds"] <= values["warning_seconds"] <= 86400 and 1 <= values["overtime_seconds"] <= 86400):
+                if not (0 <= values["critical_percent"] <= values["warning_percent"] <= 100 and 1 <= values["overtime_seconds"] <= 86400):
                     raise ValueError()
             except ValueError:
-                messagebox.showwarning("Параметры", "Проверьте пороги и длительность превышения.", parent=dialog)
+                messagebox.showwarning("Параметры", "Пороги: от 0 до 100%, критический не выше предупреждения. Превышение: от 1 до 86400 сек.", parent=dialog)
                 return
             for key, var in variables.items():
                 setattr(self, key, var.get())

@@ -216,7 +216,7 @@ class ControlPanelMixin:
                     label = "00:00"
             if self.panel_time.cget("text") != label:
                 self.panel_time.configure(text=label)
-            style = "warning" if self.paused else ("danger" if active and self.time_left < 0 else ("success" if active else "default"))
+            style = {"normal":"success","warning":"warning","critical":"critical","overtime":"danger"}[self._active_phase()] if active else "default"
             if getattr(self, "_panel_time_style", None) != style:
                 self.panel_time.configure(bootstyle=style)
                 self._panel_time_style = style

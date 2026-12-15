@@ -9,12 +9,12 @@ LIGHT = dict(bg="#F5F7FA", surface="#FFFFFF", fg="#192433", muted="#4B5A6B",
     border="#C7D0DA", hover="#E8EEF4", pressed="#DCE5EE", disabled="#E4E9EE",
     disabled_fg="#526171", accent="#176A47", accent_hover="#125C3D",
     accent_pressed="#0E4E34", accent_fg="#FFFFFF", danger="#B42332",
-    warning="#815600", focus="#2367B2", success="#176A47")
+    warning="#815600", critical="#9C4300", focus="#2367B2", success="#176A47")
 DARK = dict(bg="#19212C", surface="#222D3B", fg="#F1F5F9", muted="#B7C4D3",
     border="#526276", hover="#334355", pressed="#405268", disabled="#303B48",
     disabled_fg="#A4B0BE", accent="#176A47", accent_hover="#125C3D",
     accent_pressed="#0E4E34", accent_fg="#FFFFFF", danger="#FF9EA5",
-    warning="#FFD077", focus="#8BBFFF", success="#81D9AC")
+    warning="#FFD077", critical="#FFB780", focus="#8BBFFF", success="#81D9AC")
 
 def normalize_theme(name):
     return "dark" if name in ("dark", "darkly", "cyborg", "solar", "superhero", "vapor", "tt-dark") else "light"
@@ -102,7 +102,7 @@ class Style(native.Style):
             selectbackground=p["accent"],selectforeground=p["accent_fg"])
         self.configure("TFrame",background=p["bg"])
         self.configure("TLabel",foreground=p["fg"],background=p["bg"])
-        for role in ("muted","success","danger","warning"):
+        for role in ("muted","success","danger","warning","critical"):
             self.configure(role.capitalize()+".TLabel",foreground=p[role],background=p["bg"])
         self.configure("Header.TLabel",font=("Segoe UI",13,"bold"),foreground=p["fg"],background=p["bg"])
         self.configure("Card.TFrame",background=p["surface"])
@@ -172,7 +172,7 @@ class Label(native.Label):
     @staticmethod
     def _role(role):
         return {"secondary":"Muted.TLabel","success":"Success.TLabel","warning":"Warning.TLabel",
-                "danger":"Danger.TLabel","default":"TLabel"}.get(role,"TLabel")
+                "danger":"Danger.TLabel","critical":"Critical.TLabel","default":"TLabel"}.get(role,"TLabel")
     def configure(self,cnf=None,**kw):
         if "bootstyle" in kw:
             kw["style"] = self._role(kw.pop("bootstyle"))

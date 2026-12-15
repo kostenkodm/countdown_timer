@@ -4,6 +4,7 @@ import json
 import time
 import logging
 from core import windows
+from core.indication import phase
 from core.layered import LayeredWindow
 from core.render import text_image, progress_image
 
@@ -93,17 +94,15 @@ class OverlayMixin:
     def _resize_progress(self):
         self._draw_progress(force=True)
 
-    def _active_color(self):
+    def _active_phase(self):
         if self.active_mode == "Секундомер":
-            return self.fg_positive
-        if self._remaining_precise <= 0:
-            return self.fg_negative
-        if self.warning_enabled:
-            if self._remaining_precise <= self.critical_seconds:
-                return self.fg_critical
-            if self._remaining_precise <= self.warning_seconds:
-                return self.fg_warning
-        return self.fg_positive
+            return "normal"
+        return phase(self._remaining_precise, self.initial_time,
+                     self.warning_percent, self.critical_percent, self.warning_enabled)
+
+    def _active_color(self):
+        return {"normal": self.fg_positive, "warning": self.fg_warning,
+                "critical": self.fg_critical, "overtime": self.fg_negative}[self._active_phase()]
 
     def _draw_progress(self, force=False):
         if not hasattr(self, "progress_window") or (not force and not self.progress_window.visible):

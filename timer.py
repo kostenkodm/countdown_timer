@@ -229,8 +229,8 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.progress_rounded = False
         self.progress_smooth = True
         self.warning_enabled = True
-        self.warning_seconds = 60
-        self.critical_seconds = 10
+        self.warning_percent = 25
+        self.critical_percent = 10
         self.overtime_seconds = 300
         self.fg_warning = '#FFD000'
         self.fg_critical = '#FF8C00'
@@ -548,7 +548,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         minutes, seconds = divmod(abs(self.time_left), 60)
         sign = "-" if self.time_left < 0 else ""
         color = self._active_color()
-        if self.active_mode != "Секундомер" and self.running and self.blink_critical and 0 < self._remaining_precise <= self.critical_seconds and int(time.monotonic() * 2) % 2:
+        if self.running and self.blink_critical and self._active_phase() == "critical" and int(time.monotonic() * 2) % 2:
             color = self.fg_idle
         label = f"{sign}{minutes:02d}:{seconds:02d}"
         self._render_text(label, color)
