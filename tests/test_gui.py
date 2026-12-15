@@ -25,6 +25,23 @@ class GuiTests(unittest.TestCase):
                     app.start_timer()
                     self.assertTrue(app.running)
                     self.assertTrue(app.progress_window.visible)
+                    locks = (app.timer_locked, app.progress_locked)
+                    positions = [(w.x, w.y) for w in (app.timer_window, app.progress_window)]
+                    app.tray.ready.set()
+                    try:
+                        app.hide_panel()
+                        root.update()
+                        self.assertEqual(root.state(), "withdrawn")
+                        self.assertTrue(app.timer_window.visible)
+                        self.assertTrue(app.progress_window.visible)
+                        self.assertTrue(app.running)
+                        self.assertEqual(locks, (app.timer_locked, app.progress_locked))
+                        self.assertEqual(positions, [(w.x, w.y) for w in (app.timer_window, app.progress_window)])
+                        app.show_panel()
+                        root.update()
+                        self.assertEqual(root.state(), "normal")
+                    finally:
+                        app.tray.ready.clear()
                     app.pause_timer()
                     self.assertTrue(app.paused)
                     app.stop_timer()

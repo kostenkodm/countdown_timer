@@ -1,5 +1,6 @@
 import tkinter as tk
 import ttkbootstrap as ttk
+from ttkbootstrap.tooltip import ToolTip
 
 
 class ControlPanelMixin:
@@ -121,7 +122,9 @@ class ControlPanelMixin:
             ttk.Button(quick,text=label,command=lambda d=delta:self.adjust_time(d)).pack(side="left",padx=2)
         self.edit_button = ttk.Button(quick,text="Размещение",command=self.toggle_edit_overlays)
         self.edit_button.pack(side="left",padx=2)
-        ttk.Button(quick,text="Экраны",command=self.open_monitor_settings).pack(side="left",padx=2)
+        hide_button = ttk.Button(quick, text="Скрыть окно", command=self.hide_panel)
+        hide_button.pack(side="left", padx=2)
+        self.hide_window_tooltip = ToolTip(hide_button, text="Скрыть панель управления в системный трей. Таймер и полоска останутся на своих экранах. Для возврата нажмите на значок таймера в трее.", wraplength=300)
 
         # Блок чекбоксов
         bottom_frame = ttk.Frame(main_frame)
