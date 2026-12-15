@@ -1,6 +1,8 @@
 name: Publish release
 on:
   push:
+    branches: [main]
+    paths: [version.json]
     tags:
       - 'v*'
       - '[0-9]*'
@@ -15,6 +17,7 @@ concurrency:
 
 jobs:
   release:
+    if: github.event_name != 'push' || github.ref_type == 'tag' || contains(github.event.head_commit.message, '[publish]')
     runs-on: windows-latest
     env:
       GH_TOKEN: ${{ github.token }}
