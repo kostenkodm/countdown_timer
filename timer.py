@@ -34,9 +34,13 @@ def get_base_dir():
         return sys._MEIPASS
     return os.path.dirname(os.path.abspath(__file__))
 
+def is_preview():
+    return "--preview" in sys.argv or (getattr(sys, "frozen", False) and os.path.basename(os.path.dirname(sys.executable)).lower() == "transparenttimerpreview")
+
+
 def get_config_dir():
     """Создаёт и возвращает директорию для хранения конфигураций в %APPDATA%."""
-    name = "TransparentTimerPreview" if "--preview" in sys.argv else "TransparentTimer"
+    name = "TransparentTimerPreview" if is_preview() else "TransparentTimer"
     if "--portable" in sys.argv:
         path = os.path.join(os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else get_base_dir(), "data")
     else:
@@ -129,7 +133,7 @@ def check_for_updates(parent):
                     selected_release = value
                     status.set(f"Текущая версия: {VERSION}\nДоступная версия: {value.version}")
                     if updater.is_newer(value.version, VERSION):
-                        if "--preview" in sys.argv or "--portable" in sys.argv or (getattr(sys, "frozen", False) and os.path.basename(sys.executable).lower() == "transparenttimer.exe"):
+                        if is_preview() or "--portable" in sys.argv or (getattr(sys, "frozen", False) and os.path.basename(sys.executable).lower() == "transparenttimer.exe"):
                             action.config(text="Открыть релизы", state="normal", command=lambda: os.startfile(updater.REPO + "/releases"))
                         else:
                             action.config(text="Обновить", state="normal")

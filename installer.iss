@@ -60,7 +60,7 @@ Name: "{group}\{#AppTitle}"; Filename: "{app}\timer.exe"; WorkingDir: "{app}"; P
 Name: "{autodesktop}\{#AppTitle}"; Filename: "{app}\timer.exe"; WorkingDir: "{app}"; Parameters: "{#AppArguments}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\timer.exe"; Parameters: "{#AppArguments}"; Description: "{cm:LaunchProgram,{#AppTitle}}"; WorkingDir: "{app}"; Parameters: "{#AppArguments}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\timer.exe"; Description: "{cm:LaunchProgram,{#AppTitle}}"; WorkingDir: "{app}"; Parameters: "{#AppArguments}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function InitializeSetup(): Boolean;

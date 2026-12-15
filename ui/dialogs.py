@@ -122,6 +122,7 @@ class DialogMixin:
         dialog = tk.Toplevel(parent)
         dialog.title("Расширенные параметры")
         dialog.attributes("-topmost", True)
+        previous_grab = parent.grab_current()
         dialog.grab_set()
         flags = {"progress_vertical": "Вертикальная полоска", "progress_reverse": "Обратное направление", "progress_ticks": "Деления 25 / 50 / 75%", "progress_track": "Показывать фон полоски", "progress_rounded": "Скруглённые концы", "progress_smooth": "Плавная анимация", "warning_enabled": "Цветовые пороги", "blink_critical": "Мигание на критическом пороге"}
         variables = {}
@@ -160,7 +161,8 @@ class DialogMixin:
                 self._update_label_safe()
             self.save_settings()
             dialog.destroy()
-            parent.grab_set()
+            if previous_grab is not None and previous_grab.winfo_exists():
+                previous_grab.grab_set()
         ttk.Button(dialog, text="Применить", command=apply).grid(row=12, column=0, columnspan=2, pady=12)
 
     def choose_color(self, color_type):

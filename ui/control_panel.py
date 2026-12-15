@@ -91,6 +91,7 @@ class ControlPanelMixin:
         ttk.Button(tools_frame,text="Расширенные параметры",command=lambda:self.open_advanced_visual(self.settings_window)).pack(fill="x",pady=4)
         ttk.Button(tools_frame,text="Горячие клавиши",command=self.open_hotkey_settings).pack(fill="x",pady=4)
         ttk.Button(tools_frame,text="Мониторы",command=self.open_monitor_settings).pack(fill="x",pady=4)
+        ttk.Button(tools_frame,text="Сброс расположения",command=self.reset_timer_position).pack(fill="x",pady=4)
         ttk.Button(self.settings_window,text="Готово",command=self.settings_window.withdraw).pack(pady=(0,8))
         # Блок пресетов
         preset_frame = ttk.Labelframe(main_frame, text="Пресеты", padding=5)
