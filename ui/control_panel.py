@@ -1,13 +1,15 @@
 import tkinter as tk
 from ui import design as ttk
 from ui.design import ToolTip
+from ui.pages import PagesMixin
 
 
-class ControlPanelMixin:
+class ControlPanelMixin(PagesMixin):
     def create_main_window(self):
         """Создаёт главное окно с современной темой и уменьшенными вертикальными отступами."""
-        main_frame = ttk.Frame(self.root, padding=(14, 10))
-        main_frame.pack(fill="both", expand=True)
+        self.build_navigation()
+        main_frame = self.pages["timer"]
+        self.page_heading(main_frame,"Таймер","Управление регламентом")
         main_frame.columnconfigure(0, weight=1)
         # Mode selector above one large, editable time display.
         mode_row = ttk.Frame(main_frame)
@@ -43,6 +45,10 @@ class ControlPanelMixin:
         self.panel_time.grid_remove()
         self.stage_label = ttk.Label(main_frame, text="", anchor="center", bootstyle="secondary")
         self.stage_label.pack(fill="x", pady=(0,4))
+        self.panel_status = ttk.Label(main_frame,text="Готов к запуску",anchor="center",bootstyle="secondary")
+        self.panel_status.pack(fill="x",pady=(0,4))
+        self.panel_progress = ttk.Progressbar(main_frame,maximum=100,value=100,mode="determinate")
+        self.panel_progress.pack(fill="x",pady=(0,10))
 
         quick_time = ttk.Frame(main_frame)
         quick_time.pack(fill="x", pady=(0,8))
@@ -69,6 +75,9 @@ class ControlPanelMixin:
                        bootstyle="secondary-outline").grid(row=0,column=col,sticky="ew",padx=2)
 
         ttk.Separator(main_frame).pack(fill="x", pady=(1,8))
+        ttk.Label(main_frame,text="Окна отображения",style="Header.TLabel").pack(anchor="w",pady=(0,4))
+        self.output_status = ttk.Label(main_frame,text="Таймер и полоска",bootstyle="secondary")
+        self.output_status.pack(anchor="w",pady=(0,6))
         # Independent output controls; hiding the panel never changes either overlay.
         bottom_frame = ttk.Frame(main_frame)
         bottom_frame.pack(fill="x")
@@ -85,91 +94,12 @@ class ControlPanelMixin:
         layout_row.pack(fill="x", pady=(8,0))
         self.edit_button = ttk.Button(layout_row,text="Размещение",command=self.toggle_edit_overlays,bootstyle="secondary-outline")
         self.edit_button.pack(side="left",fill="x",expand=True,padx=(0,3))
+        ttk.Button(layout_row,text="Экраны",command=lambda:self.navigate("screens")).pack(side="left",fill="x",expand=True,padx=3)
         hide_button = ttk.Button(layout_row,text="Скрыть окно",command=self.hide_panel,bootstyle="secondary-outline")
         hide_button.pack(side="right",fill="x",expand=True,padx=(3,0))
         self.hide_window_tooltip = ToolTip(hide_button, text="Скрыть панель управления в системный трей. Таймер и полоска останутся на своих экранах. Для возврата нажмите на значок таймера в трее.", wraplength=300)
-        ttk.Label(main_frame, text=f"TransparentTimer {self.version}", anchor="center", bootstyle="secondary", font=("Segoe UI",8)).pack(fill="x",pady=(8,0))
-
-        self.settings_window = ttk.Toplevel(self.root)
-        self.settings_window.title("Настройки")
-        self.settings_window.resizable(False,False)
-        self.settings_window.attributes("-topmost", True)
-        self.settings_window.protocol("WM_DELETE_WINDOW", self.settings_window.withdraw)
-        self.settings_window.withdraw()
-        tabs = ttk.Notebook(self.settings_window)
-        tabs.pack(fill="both", expand=True, padx=14, pady=14)
-        visual_frame = ttk.Frame(tabs, padding=10)
-        tabs.add(visual_frame, text="Цифры")
-        ttk.Label(visual_frame, text="Размер шрифта:").grid(row=0, column=0, padx=10, pady=3, sticky="e")
-        self.font_scale = ttk.Scale(visual_frame, from_=10, to=60, orient=tk.HORIZONTAL, command=lambda v: self.apply_settings())
-        self.font_scale.set(self.font_size)
-        self.font_scale.grid(row=0, column=1, sticky="we", pady=3)
-        self.font_value_label = ttk.Label(visual_frame, text=str(self.font_size), width=4)
-        self.font_value_label.grid(row=0, column=2, padx=5, pady=3)
-        ttk.Label(visual_frame, text="Непрозрачность:").grid(row=1, column=0, padx=10, pady=3, sticky="e")
-        self.opacity_scale = ttk.Scale(visual_frame, from_=0.1, to=1.0, orient=tk.HORIZONTAL, command=lambda v: self.apply_settings())
-        self.opacity_scale.set(self.opacity)
-        self.opacity_scale.grid(row=1, column=1, sticky="we", pady=3)
-        self.opacity_value_label = ttk.Label(visual_frame, text=f"{self.opacity:.2f}", width=4)
-        self.opacity_value_label.grid(row=1, column=2, padx=5, pady=3)
-        ttk.Label(visual_frame, text="Обводка, px:").grid(row=2, column=0, padx=10, pady=3, sticky="e")
-        outline = self.outline_var = tk.IntVar(value=self.outline_width)
-        def outline_changed(event=None):
-            try:
-                self.outline_width = max(0, min(4, int(outline.get())))
-            except (ValueError, tk.TclError):
-                return
-            self.apply_settings()
-        spin = ttk.Spinbox(visual_frame, from_=0, to=4, width=5, textvariable=outline, command=outline_changed)
-        spin.grid(row=2, column=1, sticky="w")
-        spin.bind("<FocusOut>", outline_changed)
-        for col, key, label in ((0, "text_shadow", "Тень"), (1, "text_plate", "Подложка")):
-            var = tk.BooleanVar(value=getattr(self,key))
-            setattr(self, "shadow_var" if key == "text_shadow" else "plate_var", var)
-            def changed(k=key,v=var):
-                setattr(self,k,v.get())
-                self.apply_settings()
-            ttk.Checkbutton(visual_frame,text=label,variable=var,command=changed).grid(row=3,column=col,sticky="w",padx=8)
-
-        ttk.Button(visual_frame, text="Шрифт", command=self.open_font_dialog).grid(row=4,column=0,padx=8,pady=6)
-        for col, key, label in ((0,"positive","Цвет отсчёта"),(1,"negative","Превышение"),(2,"idle","Часы")):
-            ttk.Button(visual_frame,text=label,command=lambda k=key:self.choose_color(k)).grid(row=5,column=col,padx=3,pady=3)
-        sound_frame = ttk.Frame(tabs, padding=10)
-        tabs.add(sound_frame, text="Звук")
-        ttk.Label(sound_frame, text="Кол-во воспр.:").grid(row=0, column=0, padx=10, pady=3, sticky="e")
-        self.num_plays_entry = ttk.Entry(sound_frame, width=8)
-        self.num_plays_entry.insert(0, str(self.num_plays))
-        self.num_plays_entry.grid(row=0, column=1, pady=3)
-        self.num_plays_entry.bind("<FocusOut>", lambda e: self.update_num_plays())
-        self.sound_var = tk.BooleanVar(value=self.sound_enabled)
-        ttk.Checkbutton(sound_frame, text="Воспроизводить сигнал", variable=self.sound_var, command=self.toggle_sound).grid(row=1, column=0, columnspan=3, pady=3, sticky="w")
-        # Кнопки для выбора и воспроизведения сигнала справа
-        ttk.Button(sound_frame, text="Выбрать", command=self.choose_signal, width=9, style="secondary.TButton").grid(row=0, column=2, padx=5, pady=3)
-        ttk.Button(sound_frame, text="Тест", command=self.play_sound, width=6, style="secondary.TButton").grid(row=0, column=3, padx=5, pady=3)
-
-        tools_frame = ttk.Frame(tabs, padding=10)
-        tabs.add(tools_frame, text="Управление")
-        ttk.Button(tools_frame,text="Расширенные параметры",command=lambda:self.open_advanced_visual(self.settings_window)).pack(fill="x",pady=4)
-        ttk.Button(tools_frame,text="Горячие клавиши",command=self.open_hotkey_settings).pack(fill="x",pady=4)
-        ttk.Button(tools_frame,text="Мониторы",command=self.open_monitor_settings).pack(fill="x",pady=4)
-        ttk.Button(tools_frame,text="Сброс расположения",command=self.reset_timer_position).pack(fill="x",pady=4)
-        ttk.Button(self.settings_window,text="Готово",command=self.settings_window.withdraw).pack(pady=(0,8))
-        general = ttk.Frame(tabs, padding=10)
-        tabs.add(general,text="Общие")
-        ttk.Button(general,text="Тема и оформление",command=self.open_theme_selection).pack(fill="x",pady=4)
-        ttk.Button(general,text="Проверить обновления",command=self.open_updates).pack(fill="x",pady=4)
-        ttk.Button(general,text="О программе",command=self.show_info).pack(fill="x",pady=4)
-        preset_frame = ttk.Frame(tabs, padding=10)
-        tabs.add(preset_frame,text="Пресеты")
-        self.preset_var = tk.StringVar()
-        self.preset_combo = ttk.Combobox(preset_frame,textvariable=self.preset_var,state="readonly",width=28)
-        self.update_preset_menu()
-        self.preset_combo.bind("<<ComboboxSelected>>", self.apply_preset)
-        self.preset_combo.pack(fill="x",pady=5)
-        preset_actions = ttk.Frame(preset_frame)
-        preset_actions.pack(fill="x")
-        ttk.Button(preset_actions,text="Сохранить",command=self.save_new_preset).pack(side="left",padx=3)
-        ttk.Button(preset_actions,text="Удалить",command=self.delete_preset).pack(side="left",padx=3)
+        self.build_settings_pages()
+        self.navigate("timer")
         self._refresh_panel_time()
 
     def _normalize_time(self, event=None):
@@ -196,6 +126,15 @@ class ControlPanelMixin:
         if not hasattr(self,"panel_time"):
             return
         active = self.running or self.paused
+        status = "Пауза" if self.paused else ("Отсчёт идёт" if self.running else "Готов к запуску")
+        if self.panel_status.cget("text") != status:
+            self.panel_status.configure(text=status)
+        fraction = min(100,max(0,100*self._remaining_precise/max(1,self.initial_time))) if active else 100
+        if active and self.active_mode == "Секундомер":
+            fraction = 0
+        if active and self._remaining_precise < 0:
+            fraction = min(100,-100*self._remaining_precise/max(1,self.overtime_seconds))
+        self.panel_progress.configure(value=fraction,style=({"normal":"Horizontal.TProgressbar","warning":"Warning.Horizontal.TProgressbar","critical":"Critical.Horizontal.TProgressbar","overtime":"Danger.Horizontal.TProgressbar"}[self._active_phase()] if active else "Horizontal.TProgressbar"))
         editable = not active and self.mode == "Обратный отсчёт"
         if editable:
             self.panel_time.grid_remove()
@@ -226,5 +165,4 @@ class ControlPanelMixin:
                 button.configure(state="normal" if editable else "disabled")
 
     def show_settings(self):
-        self.settings_window.deiconify()
-        self.settings_window.lift()
+        self.navigate("appearance")

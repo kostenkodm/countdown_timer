@@ -133,6 +133,7 @@ class OverlayMixin:
     def toggle_progress_bar(self):
         self.show_progress = self.progress_var.get()
         self._sync_progress_visibility()
+        self.refresh_output_status()
         self.save_settings()
 
     def toggle_timer_visibility(self):
@@ -167,7 +168,7 @@ class OverlayMixin:
         self._render_text(force=True)
         self._draw_progress(force=True)
         self.font_value_label.configure(text=str(self.font_size))
-        self.opacity_value_label.configure(text=f"{self.opacity:.2f}")
+        self.opacity_value_label.configure(text=f"{round(self.opacity*100)}%")
         self.save_settings()
 
     def restore_overlays(self):
@@ -197,4 +198,7 @@ class OverlayMixin:
         self._sync_progress_visibility()
         self._draw_progress(force=True)
         self.edit_button.configure(text="Готово" if self.edit_overlays else "Размещение")
+        if hasattr(self,"control_vars"):
+            for key in ("timer_locked","progress_locked"):
+                self.control_vars[key].set(getattr(self,key))
 

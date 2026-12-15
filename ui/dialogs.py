@@ -217,6 +217,9 @@ class DialogMixin:
     def change_theme(self,new_theme):
         self.theme_name = ttk.normalize_theme(new_theme)
         self.root.style.theme_use(self.theme_name)
+        if hasattr(self,"page_canvas"):
+            self.page_canvas.configure(background=self.style.palette["bg"])
+            self.sync_controls()
         self.apply_settings()
         self._draw_progress()
         self.save_settings()

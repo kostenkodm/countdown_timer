@@ -68,19 +68,20 @@ except OSError:
 
 # === Проверка обновлений ===
 
-def check_for_updates(parent):
+def check_for_updates(parent, host=None):
     """All Tk operations run on the main thread."""
     existing = getattr(parent, "_update_window", None)
     if existing is not None and existing.winfo_exists():
         existing.lift()
         return
-    win = ttk.Toplevel(parent)
+    win = ttk.Frame(host) if host is not None else ttk.Toplevel(parent)
     parent._update_window = win
-    win.title("Обновление программы")
-    win.geometry("360x210")
-    win.resizable(False, False)
-    win.attributes("-topmost", True)
-    win.grab_set()
+    if host is not None:
+        win.pack(fill="x")
+    else:
+        win.title("Обновление программы")
+        win.attributes("-topmost", True)
+        win.grab_set()
     messages = queue.Queue()
     cancelled = threading.Event()
     selected_release = None
@@ -119,7 +120,8 @@ def check_for_updates(parent):
     action = ttk.Button(win, text="Обновить", command=start_download, state="disabled")
     action.pack(pady=8)
     ttk.Button(win, text="Отмена", command=cancel).pack()
-    win.protocol("WM_DELETE_WINDOW", cancel)
+    if host is None:
+        win.protocol("WM_DELETE_WINDOW", cancel)
 
     def poll():
         nonlocal selected_release
@@ -276,7 +278,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             self.signal_file = self.default_alarm
         self.theme_name = ttk.normalize_theme(self.theme_name)
         self.root.style.theme_use(self.theme_name)
-        self.root.resizable(False, False)
+        self.root.resizable(True, True)
         self.create_custom_title_bar()
         self.load_position()
         self.load_progress_position()
@@ -300,17 +302,15 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.title_bar.pack(fill="x")
         self.title_label = ttk.Label(self.title_bar,text="Прозрачный таймер",style="Header.TLabel")
         self.title_label.pack(side="left")
-        ttk.Button(self.title_bar,text="Настройки",command=self.show_settings).pack(side="right")
+        ttk.Button(self.title_bar,text="Светлая / тёмная",command=lambda:self.change_theme("dark" if self.theme_name=="light" else "light")).pack(side="right")
 
     def open_updates(self):
-        check_for_updates(self.root)
+        check_for_updates(self.root,self.update_host)
 
     def hide_panel(self):
         if not self.tray.ready.is_set():
             messagebox.showwarning("Трей", "Значок в системном трее недоступен.")
             return
-        if hasattr(self, "settings_window"):
-            self.settings_window.withdraw()
         self.root.withdraw()
 
     def show_panel(self):

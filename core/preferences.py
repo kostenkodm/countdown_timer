@@ -184,6 +184,7 @@ class PreferencesMixin:
             self._resize_progress()
             self.update_num_plays()
             self.toggle_sound()
+            self.sync_controls()
             self.apply_settings()
 
     def save_new_preset(self):

@@ -101,6 +101,8 @@ class Style(native.Style):
             troughcolor=p["disabled"],fieldbackground=p["surface"],
             selectbackground=p["accent"],selectforeground=p["accent_fg"])
         self.configure("TFrame",background=p["bg"])
+        self.configure("Sidebar.TFrame",background=p["surface"])
+        self.configure("Page.TLabel",font=("Segoe UI",17,"bold"),foreground=p["fg"],background=p["bg"])
         self.configure("TLabel",foreground=p["fg"],background=p["bg"])
         for role in ("muted","success","danger","warning","critical"):
             self.configure(role.capitalize()+".TLabel",foreground=p[role],background=p["bg"])
@@ -111,6 +113,10 @@ class Style(native.Style):
         self._rounded("Secondary.TButton",name,p["surface"],p["hover"],p["pressed"],p["border"],p["fg"],p)
         self._rounded("Success.TButton",name,p["accent"],p["accent_hover"],p["accent_pressed"],p["accent"],p["accent_fg"],p)
         self._rounded("Danger.TButton",name,p["surface"],p["hover"],p["pressed"],p["border"],p["danger"],p)
+        self._rounded("Nav.TButton",name,p["surface"],p["hover"],p["pressed"],p["surface"],p["fg"],p)
+        self._rounded("Selected.Nav.TButton",name,p["pressed"],p["hover"],p["pressed"],p["border"],p["fg"],p)
+        self.configure("Nav.TButton",anchor="w",padding=(10,8))
+        self.configure("Selected.Nav.TButton",anchor="w",padding=(10,8),font=("Segoe UI",10,"bold"))
         for style in ("TEntry","TCombobox","TSpinbox"):
             self.configure(style,foreground=p["fg"],fieldbackground=p["surface"],background=p["surface"],
                 bordercolor=p["border"],lightcolor=p["surface"],darkcolor=p["surface"],
@@ -131,6 +137,8 @@ class Style(native.Style):
         self.configure("TLabelframe",background=p["bg"],bordercolor=p["border"])
         self.configure("TLabelframe.Label",background=p["bg"],foreground=p["fg"])
         self.configure("Horizontal.TProgressbar",background=p["accent"],troughcolor=p["disabled"])
+        for role in ("warning","critical","danger"):
+            self.configure(role.capitalize()+".Horizontal.TProgressbar",background=p[role],troughcolor=p["disabled"])
         self.configure("Horizontal.TScale",background=p["bg"],troughcolor=p["disabled"])
         self.configure("TSeparator",background=p["border"])
         self.root.option_add("*TCombobox*Listbox.background",p["surface"])
@@ -154,6 +162,8 @@ class Toplevel(tk.Toplevel):
 
 def _button_style(bootstyle, style):
     role = str(bootstyle or style or "").lower()
+    if "nav.tbutton" in role:
+        return style
     if "success" in role or "primary" in role:
         return "Success.TButton"
     if "danger" in role:
@@ -206,4 +216,5 @@ class ToolTip:
 
 Frame, Entry, Combobox = native.Frame, native.Entry, native.Combobox
 Checkbutton, Spinbox, Scale = native.Checkbutton, native.Spinbox, native.Scale
+Scrollbar = native.Scrollbar
 Notebook, Labelframe, Progressbar, Separator = native.Notebook, native.Labelframe, native.Progressbar, native.Separator
