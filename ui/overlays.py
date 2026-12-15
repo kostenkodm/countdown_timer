@@ -1,75 +1,47 @@
-import tkinter as tk
-import tkinter.font as tkfont
+"""Independent native alpha overlays; Tk owns only the control panel."""
 import os
 import json
 import time
 import logging
 from core import windows
+from core.layered import LayeredWindow
+from core.render import text_image, progress_image
 
-logger = logging.getLogger('TransparentTimer')
+logger = logging.getLogger("TransparentTimer")
 
 
 class OverlayMixin:
     def create_timer_window(self):
-        """Часы и полоска в независимых окнах."""
-        self.timer_window = tk.Toplevel(self.root)
-        self.timer_window.overrideredirect(True)
-        self.timer_window.attributes("-topmost", True)
-        self.timer_window.attributes("-alpha", self.opacity)
-        if self.timer_pos:
-            x, y = int(self.timer_pos["x"]), int(self.timer_pos["y"])
-        else:
-            x = self.timer_window.winfo_screenwidth() // 2 - 150
-            y = self.timer_window.winfo_screenheight() // 2 - 40
-        self.timer_window.geometry(f"300x80{x:+d}{y:+d}")
-        self.timer_label = tk.Label(
-            self.timer_window, text="00:00",
-            font=(self.font_family, self.font_size, self.font_weight),
-            fg=self.fg_positive, bg=self.bg_color
-        )
-        self.timer_label.pack(expand=True, fill="both")
-        self.timer_window.attributes("-transparentcolor", self.bg_color)
-        self.timer_label.bind("<ButtonPress-1>", self.start_move_timer)
-        self.timer_label.bind("<B1-Motion>", self.do_move_timer)
-        self.timer_label.bind("<ButtonRelease-1>", lambda e: self.save_position())
-        self.create_progress_window()
+        w, h = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        p = self.timer_pos or {"x": w//2-100, "y": h//2-40}
+        q = self.progress_pos or {"x": w//2-self.progress_width//2, "y": h//2+52}
+        self.timer_window = LayeredWindow(p["x"], p["y"], self.save_position)
+        try:
+            self.progress_window = LayeredWindow(q["x"], q["y"], self.save_progress_position)
+        except Exception:
+            self.timer_window.close()
+            raise
+        self._text_key = self._progress_key = None
+        self._timer_text = "00:00"
+        self._render_text(force=True)
+        self._draw_progress(force=True)
         self.toggle_timer_visibility()
 
-    def create_progress_window(self):
-        """Отдельное прозрачное окно с возможностью перетаскивания."""
-        self.progress_window = tk.Toplevel(self.root)
-        self.progress_window.withdraw()
-        self.progress_window.overrideredirect(True)
-        self.progress_window.attributes("-topmost", True)
-        self.progress_window.attributes("-alpha", self.progress_opacity)
-        self.progress_window.configure(bg=self.bg_color)
-        if self.progress_pos:
-            x, y = int(self.progress_pos["x"]), int(self.progress_pos["y"])
-        else:
-            x = self.timer_window.winfo_screenwidth() // 2 - self.progress_width // 2
-            y = self.timer_window.winfo_screenheight() // 2 + 52
-        w, h = self._progress_dimensions()
-        self.progress_window.geometry(f"{w}x{h}{x:+d}{y:+d}")
-        self.progress_canvas = tk.Canvas(
-            self.progress_window, width=w, height=h,
-            bg=self.bg_color, bd=0, highlightthickness=0
-        )
-        self.progress_canvas.pack(fill="both", expand=True)
-        self.progress_canvas.bind("<ButtonPress-1>", self.start_move_progress)
-        self.progress_canvas.bind("<B1-Motion>", self.do_move_progress)
-        self.progress_canvas.bind("<ButtonRelease-1>", self.save_progress_position)
-        self.progress_window.attributes("-transparentcolor", self.bg_color)
-        self._draw_progress()
+    def _pixels(self, window):
+        return max(10, round(self.font_size * windows.dpi_for(window) / 72))
 
-    def start_move_progress(self, event):
-        self._progress_drag_x = event.x_root - self.progress_window.winfo_x()
-        self._progress_drag_y = event.y_root - self.progress_window.winfo_y()
-
-    def do_move_progress(self, event):
-        x = event.x_root - self._progress_drag_x
-        y = event.y_root - self._progress_drag_y
-        if not self.progress_locked:
-            windows.move(self.progress_window, x, y)
+    def _render_text(self, text=None, color=None, force=False):
+        if text is not None:
+            self._timer_text = text
+        color = color or (self._active_color() if self.running or self.paused else self.fg_idle)
+        pixels = self._pixels(self.timer_window)
+        key = (self._timer_text, color, self.font_family, self.font_weight, pixels,
+               self.opacity, self.outline_width, self.text_shadow, self.text_plate)
+        if (force or self.timer_window.visible) and (force or key != self._text_key):
+            image = text_image(self._timer_text, color, self.font_family, self.font_weight, pixels,
+                               self.outline_width, self.text_shadow, self.text_plate)
+            self.timer_window.render(image, self.opacity)
+            self._text_key = key
 
     def load_progress_position(self):
         self.progress_position_path = os.path.join(os.path.dirname(self.settings_path), "progress_position.json")
@@ -81,46 +53,45 @@ class OverlayMixin:
             self.progress_pos = None
 
     def save_progress_position(self, event=None):
-        self.progress_pos = {
-            "x": self.progress_window.winfo_x(),
-            "y": self.progress_window.winfo_y()
-        }
+        self.progress_pos = {"x": self.progress_window.x, "y": self.progress_window.y}
+        self._write_position(self.progress_position_path, self.progress_pos)
+        self._draw_progress(force=True)
+
+    def _write_position(self, path, pos):
         try:
-            with open(self.progress_position_path, "w", encoding="utf-8") as file:
-                json.dump(self.progress_pos, file)
+            with open(path + ".tmp", "w", encoding="utf-8") as file:
+                json.dump(pos, file)
+            os.replace(path + ".tmp", path)
         except OSError:
-            pass
+            logger.exception("Position save failed")
 
     def set_progress_option(self, key, value):
         if key == "progress_opacity":
             self.progress_opacity = max(0.1, min(1.0, float(value)))
-            self.progress_window.attributes("-alpha", self.progress_opacity)
         else:
             minimum, maximum = (120, 800) if key == "progress_width" else (4, 24)
             setattr(self, key, max(minimum, min(maximum, int(float(value)))))
-            self._resize_progress()
-            self._draw_progress()
+        self._draw_progress(force=True)
         self.save_settings()
 
     def _sync_progress_visibility(self):
-        visible = self.show_progress and not self.overlays_hidden and self.active_mode != "Секундомер" and (self.running or self.paused)
-        if visible and self.progress_window.state() == "withdrawn":
-            self.progress_window.deiconify()
-            self.progress_window.lift()
-            if self.progress_pos:
-                windows.move(self.progress_window, self.progress_pos["x"], self.progress_pos["y"])
+        visible = self.show_progress and not self.overlays_hidden and (
+            self.edit_overlays or (self.active_mode != "Секундомер" and (self.running or self.paused)))
+        if visible and not self.progress_window.visible:
+            self._draw_progress(force=True)
+            self.progress_window.show()
             self._apply_locks()
-        elif not visible and self.progress_window.state() != "withdrawn":
-            self.progress_window.withdraw()
+        elif not visible:
+            self.progress_window.hide()
 
     def _progress_dimensions(self):
-        short = max(22, self.progress_thickness + 12)
-        return (short, self.progress_width) if self.progress_vertical else (self.progress_width, short)
+        scale = windows.dpi_for(self.progress_window)/96
+        length = max(1, round(self.progress_width*scale))
+        thick = max(1, round(self.progress_thickness*scale))
+        return (thick, length) if self.progress_vertical else (length, thick)
 
     def _resize_progress(self):
-        w, h = self._progress_dimensions()
-        self.progress_window.geometry(f"{w}x{h}")
-        self.progress_canvas.configure(width=w, height=h)
+        self._draw_progress(force=True)
 
     def _active_color(self):
         if self.active_mode == "Секундомер":
@@ -134,58 +105,28 @@ class OverlayMixin:
                 return self.fg_warning
         return self.fg_positive
 
-    def _draw_progress(self):
-        if not hasattr(self, "progress_canvas"):
+    def _draw_progress(self, force=False):
+        if not hasattr(self, "progress_window") or (not force and not self.progress_window.visible):
             return
-        canvas = self.progress_canvas
-        length = self.progress_width
-        width = self.progress_thickness
-        short = max(22, width + 12)
-        middle = short / 2
-        dark = self.theme_name in ("darkly", "cyborg", "solar", "superhero", "vapor")
-        track = "#414650" if dark else "#CED4DA"
+        w, h = self._progress_dimensions()
+        length, thickness = (h,w) if self.progress_vertical else (w,h)
         remaining = self._remaining_precise if self.progress_smooth else self.time_left
-        if remaining < 0:
-            value = min(1.0, -remaining / self.overtime_seconds)
-            color = self.fg_negative
+        if self.edit_overlays and not (self.running or self.paused):
+            value, color = 0.65, self.fg_positive
+        elif remaining < 0:
+            value, color = min(1.0, -remaining/max(1,self.overtime_seconds)), self.fg_negative
         else:
-            value = min(1.0, max(0.0, remaining / max(1, self.initial_time)))
-            color = self._active_color() if self.warning_enabled and remaining <= self.warning_seconds else self.style.colors.primary
-        if not hasattr(self, "_track_item"):
-            self._track_item = canvas.create_line(0, 0, 0, 0)
-            self._fill_item = canvas.create_line(0, 0, 0, 0)
-            self._tick_items = [canvas.create_line(0, 0, 0, 0) for _ in range(3)]
-        inset = width / 2 if self.progress_rounded else 0
-        start, end = inset, length - inset
-        if self.progress_reverse:
-            start, end = end, start
-        def coords(a, b):
-            return (middle, a, middle, b) if self.progress_vertical else (a, middle, b, middle)
-        cap = "round" if self.progress_rounded else "butt"
-        canvas.coords(self._track_item, *coords(start, end))
-        canvas.itemconfigure(self._track_item, fill=track, width=width, capstyle=cap, state="normal" if self.progress_track else "hidden")
-        canvas.coords(self._fill_item, *coords(start, start + (end - start) * value))
-        canvas.itemconfigure(self._fill_item, fill=color, width=width, capstyle=cap, state="normal" if value > 0 else "hidden")
-        for fraction, item in zip((0.25, 0.5, 0.75), self._tick_items):
-            p = length * fraction
-            bounds = (middle-width/2, p, middle+width/2, p) if self.progress_vertical else (p, middle-width/2, p, middle+width/2)
-            canvas.coords(item, *bounds)
-            canvas.itemconfigure(item, fill=self.style.colors.fg, state="normal" if self.progress_ticks else "hidden")
-
-    def start_move_timer(self, event):
-        """Начинает перемещение окна таймера."""
-        self._drag_x = event.x
-        self._drag_y = event.y
-
-    def do_move_timer(self, event):
-        """Перемещает окно таймера."""
-        x = self.timer_window.winfo_x() + (event.x - self._drag_x)
-        y = self.timer_window.winfo_y() + (event.y - self._drag_y)
-        if not self.timer_locked:
-            windows.move(self.timer_window, x, y)
+            value = min(1.0, max(0.0, remaining/max(1,self.initial_time)))
+            color = self._active_color()
+        value = round(value*length)/length
+        key = (length,thickness,value,color,self.progress_vertical,self.progress_reverse,
+               self.progress_rounded,self.progress_track,self.progress_ticks,self.progress_opacity)
+        if force or key != self._progress_key:
+            image = progress_image(*key[:4], *key[4:9])
+            self.progress_window.render(image, self.progress_opacity)
+            self._progress_key = key
 
     def toggle_clock_mode(self):
-        """Включает/выключает показ текущего времени."""
         self.show_clock = self.clock_var.get()
         self.save_settings()
         self.update_clock()
@@ -202,22 +143,19 @@ class OverlayMixin:
 
     def _refresh_timer_visibility(self):
         idle = not self.running and not self.paused and self.time_left == 0
-        hide = self.overlays_hidden or (self.hide_timer and idle and self.mode != "Часы")
-        if hide and self.timer_window.state() != "withdrawn":
-            self.timer_window.withdraw()
-        elif not hide and self.timer_window.state() == "withdrawn":
-            self.timer_window.deiconify()
-            if self.timer_pos:
-                windows.move(self.timer_window, self.timer_pos["x"], self.timer_pos["y"])
+        hide = self.overlays_hidden or (not self.edit_overlays and self.hide_timer and idle and self.mode != "Часы")
+        if hide:
+            self.timer_window.hide()
+        elif not self.timer_window.visible:
+            self._render_text(force=True)
+            self.timer_window.show()
             self._apply_locks()
 
     def update_clock(self):
-        """Одна отрисовка состояния покоя, без дополнительных таймеров."""
         if self.running or self.paused:
             return
         text = time.strftime("%H:%M:%S") if self.show_clock or self.mode == "Часы" else "00:00"
-        if self.timer_label.cget("text") != text or self.timer_label.cget("fg") != self.fg_idle:
-            self.timer_label.config(text=text, fg=self.fg_idle)
+        self._render_text(text, self.fg_idle)
         self._refresh_timer_visibility()
         self._sync_progress_visibility()
 
@@ -226,23 +164,8 @@ class OverlayMixin:
             return
         self.font_size = int(self.font_scale.get())
         self.opacity = float(self.opacity_scale.get())
-        self.bg_color = "white" if self.bg_var.get() == "Белый" else "black"
-        self.timer_window.attributes("-alpha", self.opacity)
-        self.timer_window.configure(bg=self.bg_color)
-        color = self._active_color() if self.running or self.paused else self.fg_idle
-        self.timer_label.config(
-            bg=self.bg_color, font=(self.font_family, self.font_size, self.font_weight),
-            fg=color
-        )
-        self.timer_window.attributes("-transparentcolor", self.bg_color)
-        font = tkfont.Font(font=self.timer_label.cget("font"))
-        self.timer_window.geometry(f"{max(300, font.measure('00:00:00') + 16)}x{max(80, font.metrics('linespace') + 12)}")
-        if hasattr(self, "progress_window"):
-            self.progress_window.configure(bg=self.bg_color)
-            self.progress_canvas.configure(bg=self.bg_color)
-            self.progress_window.attributes("-transparentcolor", self.bg_color)
-            self.progress_window.attributes("-alpha", self.progress_opacity)
-            self._draw_progress()
+        self._render_text(force=True)
+        self._draw_progress(force=True)
         self.font_value_label.configure(text=str(self.font_size))
         self.opacity_value_label.configure(text=f"{self.opacity:.2f}")
         self.save_settings()
@@ -250,36 +173,37 @@ class OverlayMixin:
     def restore_overlays(self):
         try:
             areas = windows.monitors()
-            for window, position, size in (
-                (self.timer_window, self.timer_pos, (max(300, self.timer_label.winfo_reqwidth()), max(80, self.timer_label.winfo_reqheight()))),
-                (self.progress_window, self.progress_pos, self._progress_dimensions()),
-            ):
-                if position:
-                    x, y = windows.fit_position(position["x"], position["y"], *size, areas)
-                    windows.move(window, x, y)
-                    position.update(x=x, y=y)
+            for window in (self.timer_window, self.progress_window):
+                x,y = windows.fit_position(window.x, window.y, window.width, window.height, areas)
+                window.move(x,y)
+            self._render_text(force=True)
+            self._draw_progress(force=True)
         except Exception:
             logger.exception("Monitor restoration failed")
 
     def reset_timer_position(self):
-        """Сбрасывает позицию окна таймера в центр экрана."""
-        screen_w = self.timer_window.winfo_screenwidth()
-        screen_h = self.timer_window.winfo_screenheight()
-        x = screen_w // 2 - 150
-        y = screen_h // 2 - 40
-        windows.move(self.timer_window, x, y)
-        self.timer_pos = {"x": x, "y": y}
-        try:
-            with open(self.position_path, "w", encoding="utf-8") as file:
-                json.dump(self.timer_pos, file)
-        except OSError:
-            logger.exception("Position reset failed")
-        px = screen_w // 2 - self.progress_width // 2
-        py = screen_h // 2 + 52
-        windows.move(self.progress_window, px, py)
-        self.progress_pos = {"x": px, "y": py}
-        try:
-            with open(self.progress_position_path, "w", encoding="utf-8") as file:
-                json.dump(self.progress_pos, file)
-        except OSError:
-            pass
+        w,h = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        self.timer_window.move((w-self.timer_window.width)//2,(h-self.timer_window.height)//2)
+        self.progress_window.move((w-self.progress_window.width)//2,h//2+52)
+        self.save_position()
+        self.save_progress_position()
+
+    def toggle_edit_overlays(self):
+        self.edit_overlays = not self.edit_overlays
+        if self.edit_overlays:
+            self.overlays_hidden = False
+            self.unlock_overlays()
+        self._refresh_timer_visibility()
+        self._sync_progress_visibility()
+        self._draw_progress(force=True)
+        self.edit_button.configure(text="Готово" if self.edit_overlays else "Размещение")
+
+    def meeting_mode(self):
+        self.edit_overlays = False
+        self.edit_button.configure(text="Размещение")
+        self.overlays_hidden = False
+        self.timer_locked = self.progress_locked = True
+        self._apply_locks()
+        self._refresh_timer_visibility()
+        self._sync_progress_visibility()
+        self.hide_panel()

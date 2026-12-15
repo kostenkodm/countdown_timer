@@ -239,7 +239,12 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.font_size = 33
         self.font_family = "Consolas"
         self.font_weight = "bold"
-        self.bg_color = "white"
+        self.outline_width = 0
+        self.text_shadow = False
+        self.text_plate = False
+        self.edit_overlays = False
+        self.last_minutes = 1
+        self.last_seconds = 0
         self.opacity = 0.8
         self.fg_positive = "#00FF00"
         self.fg_negative = "#FF0000"
@@ -387,11 +392,10 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
 
     def _apply_locks(self):
         for window, locked in ((self.timer_window, self.timer_locked), (self.progress_window, self.progress_locked)):
-            if window.winfo_ismapped():
-                try:
-                    windows.click_through(window, locked)
-                except OSError:
-                    logger.exception("Overlay lock failed")
+            try:
+                windows.click_through(window, locked)
+            except OSError:
+                logger.exception("Overlay lock failed")
 
     def start_move(self, event):
         """Начинает перемещение окна, если клик не на слайдере или поле ввода."""
@@ -583,7 +587,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             logger.exception("Timer tick failed")
         finally:
             if self.root.winfo_exists():
-                self.root.after(50 if self.running else 200, self._timer_tick)
+                self.root.after(50 if self.running and self.progress_window.visible and self.progress_smooth else 200, self._timer_tick)
 
     def update_label(self):
         self._update_label_safe()
@@ -595,8 +599,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         if self.active_mode != "Секундомер" and self.running and self.blink_critical and 0 < self._remaining_precise <= self.critical_seconds and int(time.monotonic() * 2) % 2:
             color = self.fg_idle
         label = f"{sign}{minutes:02d}:{seconds:02d}"
-        if self.timer_label.cget("text") != label or self.timer_label.cget("fg") != color:
-            self.timer_label.config(text=label, fg=color)
+        self._render_text(label, color)
         self._draw_progress()
 
     def update_num_plays(self):
@@ -626,6 +629,8 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         if self._save_job is not None:
             self.root.after_cancel(self._save_job)
         self._flush_settings()
+        for window in (self.timer_window, self.progress_window):
+            window.close()
         self.root.destroy()
 
     def load_position(self):
@@ -670,6 +675,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         dialog.after(100, poll)
 
 if __name__ == "__main__":
+    windows.enable_dpi_awareness()
     """Запускает приложение."""
     root = ttk.Window(themename="flatly")
     icon_path = os.path.join(BASE_DIR, "clock.ico")

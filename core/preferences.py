@@ -24,7 +24,7 @@ class PreferencesMixin:
             logger.exception("Settings read failed")
             return
         bounds = {
-            "font_size": (10, 60), "opacity": (0.1, 1.0),
+            "font_size": (10, 60), "outline_width": (0, 4), "last_minutes": (0, 1440), "last_seconds": (0, 59), "opacity": (0.1, 1.0),
             "progress_width": (120, 800), "progress_thickness": (4, 24),
             "progress_opacity": (0.1, 1.0), "num_plays": (0, 100),
             "warning_seconds": (0, 86400), "critical_seconds": (0, 86400),
@@ -38,14 +38,14 @@ class PreferencesMixin:
                 setattr(self, key, max(low, min(high, value)))
             except (ValueError, TypeError, OverflowError):
                 logger.warning("Ignoring invalid setting: %s", key)
-        for key in ("show_clock", "show_progress", "sound_enabled", "hide_timer", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical"):
+        for key in ("text_shadow", "text_plate", "show_clock", "show_progress", "sound_enabled", "hide_timer", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical"):
             if isinstance(data.get(key), bool):
                 setattr(self, key, data[key])
         for key in ("signal_file", "font_family", "theme_name", "target_time", "sequence_text"):
             if isinstance(data.get(key), str):
                 setattr(self, key, data[key])
         for key, choices in (
-            ("bg_color", ("white", "black")), ("font_weight", ("normal", "bold")),
+            ("font_weight", ("normal", "bold")),
             ("mode", ("Обратный отсчёт", "Секундомер", "Часы", "До заданного времени", "Последовательность")),
         ):
             if data.get(key) in choices:
@@ -71,12 +71,24 @@ class PreferencesMixin:
 
     def _flush_settings(self):
         self._save_job = None
+        if hasattr(self, "minutes_entry"):
+            try:
+                total = int(self.minutes_entry.get())*60 + int(self.seconds_entry.get())
+                if 0 <= total <= 86400:
+                    self.last_minutes, self.last_seconds = divmod(total, 60)
+            except ValueError:
+                pass
         data = {
             "signal_file": "" if self.signal_file == self.default_alarm else self.signal_file,
             "font_size": self.font_size,
             "font_family": self.font_family,
             "font_weight": self.font_weight,
-            "bg_color": self.bg_color,
+            "schema_version": 2,
+            "outline_width": self.outline_width,
+            "text_shadow": self.text_shadow,
+            "text_plate": self.text_plate,
+            "last_minutes": self.last_minutes,
+            "last_seconds": self.last_seconds,
             "opacity": self.opacity,
             "fg_positive": self.fg_positive,
             "fg_negative": self.fg_negative,
@@ -142,11 +154,10 @@ class PreferencesMixin:
             self.seconds_entry.insert(0, str(preset.get("seconds", 0)))
             self.font_scale.set(preset.get("font_size", 33))
             self.opacity_scale.set(preset.get("opacity", 0.8))
-            self.bg_var.set("Белый" if preset.get("bg_color", "white") == "white" else "Чёрный")
             self.num_plays_entry.delete(0, tk.END)
             self.num_plays_entry.insert(0, str(preset.get("num_plays", 1)))
             self.sound_var.set(preset.get("sound_enabled", True))
-            for key in ("font_family", "font_weight", "fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical", "progress_width", "progress_thickness", "progress_opacity", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds", "target_time", "sequence_text"):
+            for key in ("outline_width", "text_shadow", "text_plate", "font_family", "font_weight", "fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical", "progress_width", "progress_thickness", "progress_opacity", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds", "target_time", "sequence_text"):
                 if key in preset:
                     setattr(self, key, preset[key])
             if not self.running and not self.paused and preset.get("mode") in self.mode_combo["values"]:
@@ -174,7 +185,9 @@ class PreferencesMixin:
                 "seconds": seconds,
                 "font_size": self.font_size,
                 "opacity": self.opacity,
-                "bg_color": self.bg_color,
+                "outline_width": self.outline_width,
+                "text_shadow": self.text_shadow,
+                "text_plate": self.text_plate,
                 "num_plays": self.num_plays,
                 "sound_enabled": self.sound_enabled,
                 **{key: getattr(self, key) for key in ("mode", "target_time", "sequence_text", "font_family", "font_weight", "fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical", "progress_width", "progress_thickness", "progress_opacity", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds")}

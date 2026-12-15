@@ -265,7 +265,7 @@ class DialogMixin:
                 if window is self.progress_window:
                     w,h = self._progress_dimensions()
                 else:
-                    w,h = max(300, self.timer_label.winfo_reqwidth()+16), max(80, self.timer_label.winfo_reqheight()+12)
+                    w,h = self.timer_window.width, self.timer_window.height
                 x,y = l+(r-l-w)//2, t+(b-t-h)//2
                 edge = anchor.get()
                 if edge == "Сверху": y = t+4
@@ -285,6 +285,8 @@ class DialogMixin:
                         json.dump(position, file)
                 except OSError:
                     logger.exception("Position save failed")
+            self._render_text(force=True)
+            self._draw_progress(force=True)
             dialog.destroy()
         ttk.Button(dialog, text="Разместить", command=apply).grid(row=4, column=0, columnspan=2, pady=12)
 
