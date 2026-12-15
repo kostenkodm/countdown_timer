@@ -123,7 +123,7 @@ Compress-Archive -Path 'dist\TransparentTimer.exe' -DestinationPath 'dist\timer_
 if ($Installer) {
     $Defines = @("/DAppVersion=$Version")
     if ($Preview) {
-        $Defines += @('/DAppIdentity=kostenkodm.TransparentTimer.Preview', '/DAppDirectory={autopf}\TransparentTimerPreview', '/DAppTitle=TransparentTimer Preview')
+        $Defines += @('/DAppIdentity=kostenkodm.TransparentTimer.Preview', '/DAppDirectory={localappdata}\Programs\TransparentTimerPreview', '/DAppTitle=TransparentTimer Preview')
     }
     & $ISCC @Defines installer.iss
     if ($LASTEXITCODE) { throw 'Inno Setup failed' }

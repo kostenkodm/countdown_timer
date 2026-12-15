@@ -1,8 +1,6 @@
 name: Publish release
 on:
   push:
-    branches: [main]
-    paths: [version.json]
     tags:
       - 'v*'
       - '[0-9]*'

@@ -1,11 +1,11 @@
 ﻿#ifndef AppVersion
-#define AppVersion "1.0.12"
+#define AppVersion "1.0.13"
 #endif
 #ifndef AppIdentity
 #define AppIdentity "Прозрачный таймер"
 #endif
 #ifndef AppDirectory
-#define AppDirectory "{autopf}\TransparentTimer"
+#define AppDirectory "{localappdata}\Programs\TransparentTimer"
 #endif
 #ifndef AppTitle
 #define AppTitle "Прозрачный таймер"
@@ -23,7 +23,8 @@ AppUpdatesURL=https://github.com/kostenkodm/countdown_timer/releases
 DefaultDirName={#AppDirectory}
 DefaultGroupName={#AppTitle}
 DisableProgramGroupPage=yes
-PrivilegesRequired=admin
+PrivilegesRequired=lowest
+UsePreviousAppDir=no
 MinVersion=10.0
 OutputDir=dist
 OutputBaseFilename=TransparentTimerSetup
@@ -56,4 +57,14 @@ Name: "{group}\{#AppTitle}"; Filename: "{app}\timer.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\{#AppTitle}"; Filename: "{app}\timer.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\timer.exe"; Description: "{cm:LaunchProgram,{#AppTitle}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\timer.exe"; Description: "{cm:LaunchProgram,{#AppTitle}}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  if RegKeyExists(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Прозрачный таймер_is1') or
+     (IsWin64 and RegKeyExists(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Прозрачный таймер_is1')) then
+    if not WizardSilent then
+      MsgBox('Обнаружена установка для всех пользователей. Новая версия будет установлена только для текущего пользователя. Старую версию можно удалить отдельно с правами администратора. Настройки сохраняются.', mbInformation, MB_OK);
+end;
