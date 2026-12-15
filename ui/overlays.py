@@ -4,6 +4,7 @@ import json
 import time
 import logging
 from core import windows
+from core.indication import phase
 from core.layered import LayeredWindow
 from core.render import text_image, progress_image
 
@@ -93,17 +94,15 @@ class OverlayMixin:
     def _resize_progress(self):
         self._draw_progress(force=True)
 
-    def _active_color(self):
+    def _active_phase(self):
         if self.active_mode == "Секундомер":
-            return self.fg_positive
-        if self._remaining_precise <= 0:
-            return self.fg_negative
-        if self.warning_enabled:
-            if self._remaining_precise <= self.critical_seconds:
-                return self.fg_critical
-            if self._remaining_precise <= self.warning_seconds:
-                return self.fg_warning
-        return self.fg_positive
+            return "normal"
+        return phase(self._remaining_precise, self.initial_time,
+                     self.warning_percent, self.critical_percent, self.warning_enabled)
+
+    def _active_color(self):
+        return {"normal": self.fg_positive, "warning": self.fg_warning,
+                "critical": self.fg_critical, "overtime": self.fg_negative}[self._active_phase()]
 
     def _draw_progress(self, force=False):
         if not hasattr(self, "progress_window") or (not force and not self.progress_window.visible):
@@ -134,6 +133,7 @@ class OverlayMixin:
     def toggle_progress_bar(self):
         self.show_progress = self.progress_var.get()
         self._sync_progress_visibility()
+        self.refresh_output_status()
         self.save_settings()
 
     def toggle_timer_visibility(self):
@@ -167,8 +167,9 @@ class OverlayMixin:
         self.opacity = float(self.opacity_scale.get())
         self._render_text(force=True)
         self._draw_progress(force=True)
+        self.refresh_preview()
         self.font_value_label.configure(text=str(self.font_size))
-        self.opacity_value_label.configure(text=f"{self.opacity:.2f}")
+        self.opacity_value_label.configure(text=f"{round(self.opacity*100)}%")
         self.save_settings()
 
     def restore_overlays(self):
@@ -198,4 +199,8 @@ class OverlayMixin:
         self._sync_progress_visibility()
         self._draw_progress(force=True)
         self.edit_button.configure(text="Готово" if self.edit_overlays else "Размещение")
+        self.screen_edit_button.configure(text="Завершить размещение" if self.edit_overlays else "Показать для размещения")
+        if hasattr(self,"control_vars"):
+            for key in ("timer_locked","progress_locked"):
+                self.control_vars[key].set(getattr(self,key))
 

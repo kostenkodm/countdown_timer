@@ -31,7 +31,7 @@ class PreferencesMixin:
             "font_size": (10, 60), "outline_width": (0, 4), "last_minutes": (0, 1440), "last_seconds": (0, 59), "opacity": (0.1, 1.0),
             "progress_width": (120, 800), "progress_thickness": (4, 24),
             "progress_opacity": (0.1, 1.0), "num_plays": (0, 100),
-            "warning_seconds": (0, 86400), "critical_seconds": (0, 86400),
+            "warning_percent": (0, 100), "critical_percent": (0, 100),
             "overtime_seconds": (1, 86400),
         }
         for key, (low, high) in bounds.items():
@@ -60,7 +60,7 @@ class PreferencesMixin:
             value = data.get(key)
             if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
                 setattr(self, key, value)
-        self.critical_seconds = min(self.critical_seconds, self.warning_seconds)
+        self.critical_percent = min(self.critical_percent, self.warning_percent)
         if isinstance(data.get("hotkeys"), dict):
             for key, value in data["hotkeys"].items():
                 if key in hotkeys.DEFAULTS and isinstance(value, str):
@@ -89,7 +89,7 @@ class PreferencesMixin:
             "font_size": self.font_size,
             "font_family": self.font_family,
             "font_weight": self.font_weight,
-            "schema_version": 2,
+            "schema_version": 3,
             "outline_width": self.outline_width,
             "text_shadow": self.text_shadow,
             "text_plate": self.text_plate,
@@ -112,7 +112,7 @@ class PreferencesMixin:
             "mode": self.mode,
             "target_time": self.target_time,
             "sequence_text": self.sequence_text,
-            **{key: getattr(self, key) for key in ("progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds", "fg_warning", "fg_critical")},
+            **{key: getattr(self, key) for key in ("progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_percent", "critical_percent", "overtime_seconds", "fg_warning", "fg_critical")},
         }
         try:
             temporary = self.settings_path + ".tmp"
@@ -172,7 +172,7 @@ class PreferencesMixin:
             self.num_plays_entry.insert(0, str(preset.get("num_plays", 1)))
             enabled = preset.get("sound_enabled", True)
             self.sound_var.set(enabled if isinstance(enabled, bool) else True)
-            allowed = ("font_family", "font_weight", "fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical", "outline_width", "text_shadow", "text_plate", "progress_width", "progress_thickness", "progress_opacity", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds", "target_time", "sequence_text")
+            allowed = ("font_family", "font_weight", "fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical", "outline_width", "text_shadow", "text_plate", "progress_width", "progress_thickness", "progress_opacity", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_percent", "critical_percent", "overtime_seconds", "target_time", "sequence_text")
             self._apply_values({k: preset[k] for k in allowed if k in preset})
             self.engine.overtime = self.overtime_seconds
             self.outline_var.set(self.outline_width)
@@ -184,6 +184,7 @@ class PreferencesMixin:
             self._resize_progress()
             self.update_num_plays()
             self.toggle_sound()
+            self.sync_controls()
             self.apply_settings()
 
     def save_new_preset(self):
@@ -208,7 +209,7 @@ class PreferencesMixin:
                 "text_plate": self.text_plate,
                 "num_plays": self.num_plays,
                 "sound_enabled": self.sound_enabled,
-                **{key: getattr(self, key) for key in ("mode", "target_time", "sequence_text", "font_family", "font_weight", "fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical", "progress_width", "progress_thickness", "progress_opacity", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds")}
+                **{key: getattr(self, key) for key in ("mode", "target_time", "sequence_text", "font_family", "font_weight", "fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical", "progress_width", "progress_thickness", "progress_opacity", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_percent", "critical_percent", "overtime_seconds")}
             }
             self.presets[name] = preset
             self.save_presets()
