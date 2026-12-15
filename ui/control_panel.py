@@ -44,7 +44,7 @@ class ControlPanelMixin:
         self.opacity_value_label = ttk.Label(visual_frame, text=f"{self.opacity:.2f}", width=4)
         self.opacity_value_label.grid(row=1, column=2, padx=5, pady=3)
         ttk.Label(visual_frame, text="Обводка, px:").grid(row=2, column=0, padx=10, pady=3, sticky="e")
-        outline = tk.IntVar(value=self.outline_width)
+        outline = self.outline_var = tk.IntVar(value=self.outline_width)
         def outline_changed(event=None):
             try:
                 self.outline_width = max(0, min(4, int(outline.get())))
@@ -56,6 +56,7 @@ class ControlPanelMixin:
         spin.bind("<FocusOut>", outline_changed)
         for col, key, label in ((0, "text_shadow", "Тень"), (1, "text_plate", "Подложка")):
             var = tk.BooleanVar(value=getattr(self,key))
+            setattr(self, "shadow_var" if key == "text_shadow" else "plate_var", var)
             def changed(k=key,v=var):
                 setattr(self,k,v.get())
                 self.apply_settings()

@@ -36,7 +36,11 @@ def get_base_dir():
 
 def get_config_dir():
     """Создаёт и возвращает директорию для хранения конфигураций в %APPDATA%."""
-    path = os.path.join(os.getenv("APPDATA"), "TransparentTimer")
+    name = "TransparentTimerPreview" if "--preview" in sys.argv else "TransparentTimer"
+    if "--portable" in sys.argv:
+        path = os.path.join(os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else get_base_dir(), "data")
+    else:
+        path = os.path.join(os.getenv("APPDATA") or os.path.expanduser("~"), name)
     os.makedirs(path, exist_ok=True)
     return path
 
@@ -76,6 +80,7 @@ def check_for_updates(parent):
     win.grab_set()
     messages = queue.Queue()
     cancelled = threading.Event()
+    selected_release = None
     status = tk.StringVar(value="Проверка версии...")
     tk.Label(win, textvariable=status, wraplength=330, justify="center").pack(pady=15)
     progress = tk.DoubleVar(value=0)
@@ -87,13 +92,13 @@ def check_for_updates(parent):
 
     def check():
         try:
-            messages.put(("version", updater.remote_version()))
+            messages.put(("version", updater.latest_release()))
         except Exception as exc:
             messages.put(("error", str(exc)))
 
     def download():
         try:
-            path, verified = updater.download_installer(lambda n, t: messages.put(("progress", (n, t))), cancelled)
+            path, verified = updater.download_installer(lambda n, t: messages.put(("progress", (n, t))), cancelled, selected_release)
             if cancelled.is_set():
                 shutil.rmtree(path.parent, ignore_errors=True)
             else:
@@ -114,14 +119,22 @@ def check_for_updates(parent):
     win.protocol("WM_DELETE_WINDOW", cancel)
 
     def poll():
+        nonlocal selected_release
         if not win.winfo_exists():
             return
         try:
             while True:
                 event, value = messages.get_nowait()
                 if event == "version":
-                    status.set(f"Текущая версия: {VERSION}\nДоступная версия: {value}")
-                    action.config(text="Обновить" if updater.is_newer(value, VERSION) else "Переустановить", state="normal")
+                    selected_release = value
+                    status.set(f"Текущая версия: {VERSION}\nДоступная версия: {value.version}")
+                    if updater.is_newer(value.version, VERSION):
+                        if "--preview" in sys.argv or "--portable" in sys.argv:
+                            action.config(text="Открыть релизы", state="normal", command=lambda: os.startfile(updater.REPO + "/releases"))
+                        else:
+                            action.config(text="Обновить", state="normal")
+                    else:
+                        action.config(text="Обновлений нет", state="disabled")
                 elif event == "progress":
                     received, total = value
                     if total:
@@ -205,6 +218,7 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.paused = False
         self._remaining_precise = 0.0
         self._alarm_generation = 0
+        self._audio_lock = threading.Lock()
         self.progress_width = 300
         self.progress_thickness = 8
         self.progress_opacity = 0.8
@@ -535,20 +549,24 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             return
         try:
             sound = pygame.mixer.Sound(self.signal_file)
-            for _ in range(self.num_plays):
-                if generation != self._alarm_generation:
-                    break
-                channel = sound.play()
-                if channel is None:
-                    break
-                while channel.get_busy() and generation == self._alarm_generation:
-                    time.sleep(0.05)
-                if generation != self._alarm_generation:
-                    channel.stop()
-                    break
-                time.sleep(0.1)
+            with self._audio_lock:
+                self._play_alarm_locked(sound, generation)
         except (pygame.error, OSError) as exc:
             logger.warning("Audio error: %s", exc)
+
+    def _play_alarm_locked(self, sound, generation):
+        for _ in range(self.num_plays):
+            if generation != self._alarm_generation:
+                break
+            channel = sound.play()
+            if channel is None:
+                break
+            while channel.get_busy() and generation == self._alarm_generation:
+                time.sleep(0.05)
+            if generation != self._alarm_generation:
+                channel.stop()
+                break
+            time.sleep(0.1)
 
     def _consume_snapshot(self, snap):
         self.running = snap.state == "running"
@@ -559,6 +577,8 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.signal_played = self.engine.signaled
         if snap.finished:
             self.stop_timer()
+            if snap.expired:
+                threading.Thread(target=self._play_alarm_sequence, args=(self._alarm_generation,), daemon=True).start()
             return
         if snap.expired:
             if self.active_mode == "Последовательность" and self.stage_queue:
@@ -638,7 +658,8 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         if os.path.exists(self.position_path):
             try:
                 with open(self.position_path, "r", encoding="utf-8") as f:
-                    self.timer_pos = json.load(f)
+                    p = json.load(f)
+                self.timer_pos = {"x": int(p["x"]), "y": int(p["y"])}
             except Exception:
                 self.timer_pos = None
 
@@ -649,10 +670,10 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
             y = self.timer_window.winfo_y()
             data = {"x": x, "y": y}
             self.timer_pos = data
-            with open(self.position_path, "w", encoding="utf-8") as f:
-                json.dump(data, f)
+            self._write_position(self.position_path, data)
+            self._render_text(force=True)
         except Exception:
-            pass
+            logger.exception("Timer position save failed")
 
     def show_info(self):
         result = queue.Queue()

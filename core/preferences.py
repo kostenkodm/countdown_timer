@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import simpledialog, messagebox
 import tempfile
 import re
+import math
 from core import hotkeys
 
 logger = logging.getLogger('TransparentTimer')
@@ -23,6 +24,9 @@ class PreferencesMixin:
         except (OSError, ValueError):
             logger.exception("Settings read failed")
             return
+        self._apply_values(data)
+
+    def _apply_values(self, data):
         bounds = {
             "font_size": (10, 60), "outline_width": (0, 4), "last_minutes": (0, 1440), "last_seconds": (0, 59), "opacity": (0.1, 1.0),
             "progress_width": (120, 800), "progress_thickness": (4, 24),
@@ -35,6 +39,8 @@ class PreferencesMixin:
                 continue
             try:
                 value = type(getattr(self, key))(data[key])
+                if not math.isfinite(value):
+                    raise ValueError("non-finite value")
                 setattr(self, key, max(low, min(high, value)))
             except (ValueError, TypeError, OverflowError):
                 logger.warning("Ignoring invalid setting: %s", key)
@@ -152,14 +158,18 @@ class PreferencesMixin:
             self.minutes_entry.insert(0, str(preset.get("minutes", 1)))
             self.seconds_entry.delete(0, tk.END)
             self.seconds_entry.insert(0, str(preset.get("seconds", 0)))
-            self.font_scale.set(preset.get("font_size", 33))
-            self.opacity_scale.set(preset.get("opacity", 0.8))
+            self._apply_values({k: preset[k] for k in ("font_size", "opacity") if k in preset})
+            self.font_scale.set(self.font_size)
+            self.opacity_scale.set(self.opacity)
             self.num_plays_entry.delete(0, tk.END)
             self.num_plays_entry.insert(0, str(preset.get("num_plays", 1)))
             self.sound_var.set(preset.get("sound_enabled", True))
-            for key in ("outline_width", "text_shadow", "text_plate", "font_family", "font_weight", "fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical", "progress_width", "progress_thickness", "progress_opacity", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds", "target_time", "sequence_text"):
-                if key in preset:
-                    setattr(self, key, preset[key])
+            allowed = ("font_family", "font_weight", "fg_positive", "fg_negative", "fg_idle", "fg_warning", "fg_critical", "outline_width", "text_shadow", "text_plate", "progress_width", "progress_thickness", "progress_opacity", "progress_vertical", "progress_reverse", "progress_ticks", "progress_track", "progress_rounded", "progress_smooth", "warning_enabled", "blink_critical", "warning_seconds", "critical_seconds", "overtime_seconds", "target_time", "sequence_text")
+            self._apply_values({k: preset[k] for k in allowed if k in preset})
+            self.engine.overtime = self.overtime_seconds
+            self.outline_var.set(self.outline_width)
+            self.shadow_var.set(self.text_shadow)
+            self.plate_var.set(self.text_plate)
             if not self.running and not self.paused and preset.get("mode") in self.mode_combo["values"]:
                 self.mode_var.set(preset["mode"])
                 self.on_mode_change()

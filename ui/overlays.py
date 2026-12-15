@@ -75,8 +75,7 @@ class OverlayMixin:
         self.save_settings()
 
     def _sync_progress_visibility(self):
-        visible = self.show_progress and not self.overlays_hidden and (
-            self.edit_overlays or (self.active_mode != "Секундомер" and (self.running or self.paused)))
+        visible = not self.overlays_hidden and (self.edit_overlays or self.show_progress and ( (self.active_mode != "Секундомер" and (self.running or self.paused))))
         if visible and not self.progress_window.visible:
             self._draw_progress(force=True)
             self.progress_window.show()
@@ -120,7 +119,7 @@ class OverlayMixin:
             color = self._active_color()
         value = round(value*length)/length
         key = (length,thickness,value,color,self.progress_vertical,self.progress_reverse,
-               self.progress_rounded,self.progress_track,self.progress_ticks,self.progress_opacity)
+               self.progress_rounded,self.progress_track or self.edit_overlays,self.progress_ticks,self.progress_opacity)
         if force or key != self._progress_key:
             image = progress_image(*key[:4], *key[4:9])
             self.progress_window.render(image, self.progress_opacity)
