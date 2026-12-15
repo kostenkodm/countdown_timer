@@ -121,7 +121,7 @@ class ControlPanelMixin:
             ttk.Button(quick,text=label,command=lambda d=delta:self.adjust_time(d)).pack(side="left",padx=2)
         self.edit_button = ttk.Button(quick,text="Размещение",command=self.toggle_edit_overlays)
         self.edit_button.pack(side="left",padx=2)
-        ttk.Button(quick,text="Совещание",command=self.meeting_mode).pack(side="left",padx=2)
+        ttk.Button(quick,text="Экраны",command=self.open_monitor_settings).pack(side="left",padx=2)
 
         # Блок чекбоксов
         bottom_frame = ttk.Frame(main_frame)

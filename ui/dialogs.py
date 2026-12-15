@@ -256,13 +256,14 @@ class DialogMixin:
             ttk.Label(dialog, text=title).grid(row=row*2, column=0, padx=10, pady=6, sticky="w")
             monitor = ttk.Combobox(dialog, values=labels, state="readonly", width=36)
             monitor.grid(row=row*2, column=1, padx=10, pady=6)
-            monitor.current(0)
-            anchor = ttk.Combobox(dialog, values=("Центр", "Сверху", "Снизу", "Слева", "Справа"), state="readonly")
+            current = windows.monitor_index(window.x, window.y, window.width, window.height, areas)
+            monitor.current(current)
+            anchor = ttk.Combobox(dialog, values=("Текущее положение", "Центр", "Сверху", "Снизу", "Слева", "Справа"), state="readonly")
             anchor.grid(row=row*2+1, column=1, padx=10, pady=4, sticky="w")
             anchor.current(0)
-            rows.append((window, monitor, anchor))
+            rows.append((window, monitor, anchor, current))
         def apply():
-            for window, monitor, anchor in rows:
+            for window, monitor, anchor, current in rows:
                 l,t,r,b,_ = areas[monitor.current()]
                 if window is self.progress_window:
                     w,h = self._progress_dimensions()
@@ -270,6 +271,12 @@ class DialogMixin:
                     w,h = self.timer_window.width, self.timer_window.height
                 x,y = l+(r-l-w)//2, t+(b-t-h)//2
                 edge = anchor.get()
+                if edge == "Текущее положение":
+                    if monitor.current() == current:
+                        continue
+                    old_l, old_t, _, _, _ = areas[current]
+                    x = min(max(l, l + window.x - old_l), max(l, r-w))
+                    y = min(max(t, t + window.y - old_t), max(t, b-h))
                 if edge == "Сверху": y = t+4
                 if edge == "Снизу": y = b-h-4
                 if edge == "Слева": x = l+4
