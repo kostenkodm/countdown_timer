@@ -156,6 +156,7 @@ class OverlayMixin:
             return
         text = time.strftime("%H:%M:%S") if self.show_clock or self.mode == "Часы" else "00:00"
         self._render_text(text, self.fg_idle)
+        self._refresh_panel_time()
         self._refresh_timer_visibility()
         self._sync_progress_visibility()
 
