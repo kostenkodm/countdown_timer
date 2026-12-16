@@ -9,7 +9,6 @@ class ControlPanelMixin(PagesMixin):
         """Создаёт главное окно с современной темой и уменьшенными вертикальными отступами."""
         self.build_navigation()
         main_frame = self.pages["timer"]
-        self.page_heading(main_frame,"Таймер","Управление регламентом")
         main_frame.columnconfigure(0, weight=1)
         # Mode selector above one large, editable time display.
         mode_row = ttk.Frame(main_frame)
@@ -26,7 +25,7 @@ class ControlPanelMixin(PagesMixin):
         face = ttk.Frame(main_frame)
         face.pack(fill="x", pady=(2,4))
         face.columnconfigure(0, weight=1)
-        face.rowconfigure(0, weight=1, minsize=64)
+        face.rowconfigure(0, weight=1, minsize=60)
         self.time_editor = ttk.Frame(face)
         self.time_editor.grid(row=0, column=0)
         self.minutes_entry = ttk.Entry(self.time_editor, width=3, justify="center", font=("Consolas", 30, "bold"))
@@ -43,10 +42,12 @@ class ControlPanelMixin(PagesMixin):
         self.panel_time = ttk.Label(face, text="00:00", font=("Consolas", 36, "bold"), anchor="center")
         self.panel_time.grid(row=0, column=0, sticky="nsew")
         self.panel_time.grid_remove()
-        self.stage_label = ttk.Label(main_frame, text="", anchor="center", bootstyle="secondary")
-        self.stage_label.pack(fill="x", pady=(0,1))
-        self.panel_status = ttk.Label(main_frame,text="Готов к запуску",anchor="center",bootstyle="secondary")
-        self.panel_status.pack(fill="x",pady=(0,2))
+        status_row = ttk.Frame(main_frame)
+        status_row.pack(fill="x",pady=(0,2))
+        self.panel_status = ttk.Label(status_row,text="Готов к запуску",bootstyle="secondary")
+        self.panel_status.pack(side="left")
+        self.stage_label = ttk.Label(status_row,text="",anchor="e",bootstyle="secondary")
+        self.stage_label.pack(side="right",fill="x",expand=True)
         self.panel_progress = ttk.Progressbar(main_frame,maximum=100,value=100,mode="determinate")
         self.panel_progress.pack(fill="x",pady=(0,5))
 
@@ -74,9 +75,9 @@ class ControlPanelMixin(PagesMixin):
             ttk.Button(adjust_row,text=label,command=lambda d=delta:self.adjust_time(d),
                        bootstyle="secondary-outline").grid(row=0,column=col,sticky="ew",padx=2)
 
-        ttk.Separator(main_frame).pack(fill="x", pady=(1,4))
+        ttk.Separator(main_frame).pack(fill="x", pady=(0,3))
         self.output_status = ttk.Label(main_frame,text="Таймер и полоска",bootstyle="secondary")
-        self.output_status.pack(anchor="w",pady=(0,3))
+        self.output_status.pack(anchor="w",pady=(0,1))
         # Independent output controls; hiding the panel never changes either overlay.
         bottom_frame = ttk.Frame(main_frame)
         bottom_frame.pack(fill="x")
