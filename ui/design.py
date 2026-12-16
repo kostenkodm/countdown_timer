@@ -91,7 +91,7 @@ class Style(native.Style):
         self.layout(style, [(element,{"sticky":"nsew","children":[
             ("Button.padding",{"sticky":"nsew","children":[("Button.label",{"sticky":"nsew"})]})]})])
         self.configure(style, font=("Segoe UI",10), foreground=fg, background=p["bg"],
-                       padding=(12,7), anchor="center", relief="flat", borderwidth=0)
+                       padding=(9,4), anchor="center", relief="flat", borderwidth=0)
         self.map(style, foreground=[("disabled",p["disabled_fg"]),("!disabled",fg)],
                  background=[("!disabled",p["bg"])])
 
@@ -102,11 +102,11 @@ class Style(native.Style):
             selectbackground=p["accent"],selectforeground=p["accent_fg"])
         self.configure("TFrame",background=p["bg"])
         self.configure("Sidebar.TFrame",background=p["surface"])
-        self.configure("Page.TLabel",font=("Segoe UI",17,"bold"),foreground=p["fg"],background=p["bg"])
+        self.configure("Page.TLabel",font=("Segoe UI",15,"bold"),foreground=p["fg"],background=p["bg"])
         self.configure("TLabel",foreground=p["fg"],background=p["bg"])
         for role in ("muted","success","danger","warning","critical"):
             self.configure(role.capitalize()+".TLabel",foreground=p[role],background=p["bg"])
-        self.configure("Header.TLabel",font=("Segoe UI",13,"bold"),foreground=p["fg"],background=p["bg"])
+        self.configure("Header.TLabel",font=("Segoe UI",12,"bold"),foreground=p["fg"],background=p["bg"])
         self.configure("Card.TFrame",background=p["surface"])
         self.configure("Card.TLabel",background=p["surface"],foreground=p["fg"])
         self._rounded("TButton",name,p["surface"],p["hover"],p["pressed"],p["border"],p["fg"],p)
@@ -115,17 +115,17 @@ class Style(native.Style):
         self._rounded("Danger.TButton",name,p["surface"],p["hover"],p["pressed"],p["border"],p["danger"],p)
         self._rounded("Nav.TButton",name,p["surface"],p["hover"],p["pressed"],p["surface"],p["fg"],p)
         self._rounded("Selected.Nav.TButton",name,p["pressed"],p["hover"],p["pressed"],p["border"],p["fg"],p)
-        self.configure("Nav.TButton",anchor="w",padding=(10,8))
-        self.configure("Selected.Nav.TButton",anchor="w",padding=(10,8),font=("Segoe UI",10,"bold"))
+        self.configure("Nav.TButton",anchor="w",padding=(8,5))
+        self.configure("Selected.Nav.TButton",anchor="w",padding=(8,5),font=("Segoe UI",10,"bold"))
         for style in ("TEntry","TCombobox","TSpinbox"):
             self.configure(style,foreground=p["fg"],fieldbackground=p["surface"],background=p["surface"],
                 bordercolor=p["border"],lightcolor=p["surface"],darkcolor=p["surface"],
-                insertcolor=p["fg"],arrowcolor=p["fg"],padding=6)
+                insertcolor=p["fg"],arrowcolor=p["fg"],padding=4)
             self.map(style, foreground=[("disabled",p["disabled_fg"]),("readonly",p["fg"])],
                 fieldbackground=[("disabled",p["disabled"]),("readonly",p["surface"])],
                 bordercolor=[("focus",p["focus"]),("!focus",p["border"])],
                 background=[("active",p["hover"]),("readonly",p["surface"])])
-        self.configure("TCheckbutton",background=p["bg"],foreground=p["fg"],padding=(2,4),
+        self.configure("TCheckbutton",background=p["bg"],foreground=p["fg"],padding=(2,2),
             indicatorcolor=p["surface"],indicatormargin=(2,2,5,2))
         self.map("TCheckbutton",foreground=[("disabled",p["disabled_fg"])],
             background=[("active",p["bg"])],

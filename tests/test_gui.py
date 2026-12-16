@@ -30,6 +30,9 @@ class GuiTests(unittest.TestCase):
                         self.assertTrue(app.pages[key].winfo_ismapped())
                     app.navigate("timer")
                     root.update()
+                    self.assertLessEqual(root.winfo_width(), 640)
+                    self.assertLessEqual(root.winfo_height(), 520)
+                    self.assertLessEqual(app.pages["timer"].winfo_reqheight(), app.page_canvas.winfo_height() + 8)
                     app.toggle_edit_overlays()
                     self.assertTrue(app.timer_window.visible)
                     self.assertTrue(app.progress_window.visible)
@@ -43,6 +46,7 @@ class GuiTests(unittest.TestCase):
                     self.assertTrue(app.panel_time.winfo_ismapped())
                     self.assertFalse(app.time_editor.winfo_ismapped())
                     self.assertEqual(app.panel_time.cget("text"), "05:00")
+                    self.assertLessEqual(app.pages["timer"].winfo_reqheight(), app.page_canvas.winfo_height() + 8)
                     self.assertTrue(app.running)
                     self.assertTrue(app.progress_window.visible)
                     app.navigate("appearance")
@@ -89,6 +93,6 @@ class GuiTests(unittest.TestCase):
                         root.destroy()
                     except timer.tk.TclError:
                         pass
-            for handler in list(timer.logger.handlers):
-                handler.close()
-                timer.logger.removeHandler(handler)
+                for handler in list(timer.logger.handlers):
+                    handler.close()
+                    timer.logger.removeHandler(handler)

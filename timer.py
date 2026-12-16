@@ -306,11 +306,11 @@ class TransparentTimer(ControlPanelMixin, OverlayMixin, DialogMixin, Preferences
         self.root.after_idle(self.restore_overlays)
 
     def create_custom_title_bar(self):
-        self.title_bar = ttk.Frame(self.root,padding=(14,12,14,0))
+        self.title_bar = ttk.Frame(self.root,padding=(10,5,10,0))
         self.title_bar.pack(fill="x")
         self.title_label = ttk.Label(self.title_bar,text="Прозрачный таймер",style="Header.TLabel")
         self.title_label.pack(side="left")
-        ttk.Button(self.title_bar,text="Светлая / тёмная",command=lambda:self.change_theme("dark" if self.theme_name=="light" else "light")).pack(side="right")
+        ttk.Button(self.title_bar,text="Тема",command=lambda:self.change_theme("dark" if self.theme_name=="light" else "light")).pack(side="right")
 
     def open_updates(self):
         self.navigate("updates")

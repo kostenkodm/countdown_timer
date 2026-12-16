@@ -11,12 +11,12 @@ from ui import design as ttk
 class PagesMixin:
     def build_navigation(self):
         self.root.resizable(True,True)
-        self.root.minsize(640,500)
-        self.root.geometry(f"760x{min(660,max(500,self.root.winfo_screenheight()-100))}")
+        self.root.minsize(620,460)
+        self.root.geometry(f"640x{min(520,max(460,self.root.winfo_screenheight()-100))}")
         shell = ttk.Frame(self.root)
-        shell.pack(fill="both",expand=True,padx=12,pady=(8,0))
-        self.sidebar = ttk.Frame(shell,style="Sidebar.TFrame",padding=8)
-        self.sidebar.pack(side="left",fill="y",padx=(0,12))
+        shell.pack(fill="both",expand=True,padx=8,pady=(4,0))
+        self.sidebar = ttk.Frame(shell,style="Sidebar.TFrame",padding=4)
+        self.sidebar.pack(side="left",fill="y",padx=(0,6))
         right = ttk.Frame(shell)
         right.pack(side="left",fill="both",expand=True)
         self.page_canvas = tk.Canvas(right,highlightthickness=0,borderwidth=0,
@@ -25,7 +25,7 @@ class PagesMixin:
         scroll.pack(side="right",fill="y")
         self.page_canvas.configure(yscrollcommand=scroll.set)
         self.page_canvas.pack(side="left",fill="both",expand=True)
-        self.page_host = ttk.Frame(self.page_canvas,padding=(4,0,10,12))
+        self.page_host = ttk.Frame(self.page_canvas,padding=(3,0,6,6))
         self.page_item = self.page_canvas.create_window(0,0,anchor="nw",window=self.page_host)
         self.page_canvas.bind("<Configure>",lambda e:self.page_canvas.itemconfigure(self.page_item,width=e.width))
         self.page_host.bind("<Configure>",lambda e:self.page_canvas.configure(scrollregion=self.page_canvas.bbox("all")))
@@ -40,12 +40,12 @@ class PagesMixin:
                           ("appearance","Внешний вид"),("sound","Звук"),
                           ("screens","Экраны"),("keys","Горячие клавиши"),
                           ("presets","Пресеты"),("updates","Обновления"),("about","О программе")):
-            page = ttk.Frame(self.page_host,padding=(6,6))
+            page = ttk.Frame(self.page_host,padding=(4,3))
             self.pages[key] = page
-            button = ttk.Button(self.sidebar,text=title,style="Nav.TButton",command=lambda k=key:self.navigate(k),width=18)
-            button.pack(fill="x",pady=3)
+            button = ttk.Button(self.sidebar,text=title,style="Nav.TButton",command=lambda k=key:self.navigate(k),width=15)
+            button.pack(fill="x",pady=1)
             self.nav_buttons[key] = button
-        ttk.Label(self.root,text=f"TransparentTimer {self.version}",bootstyle="secondary",padding=(14,6)).pack(fill="x",side="bottom")
+        ttk.Label(self.root,text=f"TransparentTimer {self.version}",bootstyle="secondary",padding=(10,3)).pack(fill="x",side="bottom")
 
     def _page_wheel(self,event):
         # Comboboxes, entries and sliders retain their own scrolling behavior.
@@ -68,19 +68,19 @@ class PagesMixin:
         self.refresh_preview()
 
     def page_heading(self,parent,title,detail):
-        ttk.Label(parent,text=title,style="Page.TLabel").pack(anchor="w",pady=(0,4))
-        ttk.Label(parent,text=detail,bootstyle="secondary",wraplength=420).pack(anchor="w",pady=(0,16))
+        ttk.Label(parent,text=title,style="Page.TLabel").pack(anchor="w",pady=(0,2))
+        ttk.Label(parent,text=detail,bootstyle="secondary",wraplength=360).pack(anchor="w",pady=(0,7))
 
     def section(self,parent,title):
-        frame = ttk.Frame(parent,padding=(10,8))
-        frame.pack(fill="x",pady=(4,8))
-        ttk.Label(frame,text=title,style="Header.TLabel").pack(anchor="w",pady=(0,8))
+        frame = ttk.Frame(parent,padding=(4,4))
+        frame.pack(fill="x",pady=(2,4))
+        ttk.Label(frame,text=title,style="Header.TLabel").pack(anchor="w",pady=(0,4))
         return frame
 
     def row(self,parent,title):
         row = ttk.Frame(parent)
-        row.pack(fill="x",pady=4)
-        ttk.Label(row,text=title,wraplength=230).pack(side="left",anchor="w",padx=(0,8))
+        row.pack(fill="x",pady=2)
+        ttk.Label(row,text=title,wraplength=184).pack(side="left",anchor="w",padx=(0,8))
         return row
 
     def flag(self,parent,title,key):
@@ -96,14 +96,14 @@ class PagesMixin:
         var=tk.DoubleVar(value=getattr(self,key))
         self.control_vars[key]=var
         fmt=lambda v: f"{round(v*100)}%" if percent else str(round(v))
-        value=ttk.Label(row,text=fmt(var.get()),width=6,anchor="e")
+        value=ttk.Label(row,text=fmt(var.get()),width=5,anchor="e")
         value.pack(side="right",padx=(8,0))
         self.control_labels[key]=(value,fmt)
         def changed(v):
             n=float(v) if percent else round(float(v))
             value.configure(text=fmt(n))
             self.change_value(key,n)
-        scale=ttk.Scale(row,from_=lo,to=hi,variable=var,command=changed,length=150)
+        scale=ttk.Scale(row,from_=lo,to=hi,variable=var,command=changed,length=116)
         scale.pack(side="right")
         return scale,value
 
@@ -214,7 +214,7 @@ class PagesMixin:
             self.refresh_preview()
 
     def add_preview(self,page,key):
-        frame=ttk.Frame(page,padding=(0,6))
+        frame=ttk.Frame(page,padding=(0,3))
         frame.pack(fill="x")
         label=ttk.Label(frame,anchor="center")
         label.pack(fill="x")
@@ -224,7 +224,7 @@ class PagesMixin:
         ttk.Label(row,text="Предпросмотр остатка").pack(side="left")
         if not hasattr(self,"preview_percent"):
             self.preview_percent=tk.DoubleVar(value=65)
-        ttk.Scale(row,from_=0,to=100,variable=self.preview_percent,command=lambda v:self.refresh_preview(),length=110).pack(side="right")
+        ttk.Scale(row,from_=0,to=100,variable=self.preview_percent,command=lambda v:self.refresh_preview(),length=90).pack(side="right")
         ttk.Button(row,text="Фон",command=self.toggle_preview_background).pack(side="right",padx=5)
 
     def toggle_preview_background(self):
@@ -240,11 +240,11 @@ class PagesMixin:
         sec=round(remaining)
         color={"normal":self.fg_positive,"warning":self.fg_warning,"critical":self.fg_critical,"overtime":self.fg_negative}[phase(remaining,300,self.warning_percent,self.critical_percent,self.warning_enabled)]
         bg="#F2F4F7" if getattr(self,"preview_light",False) else "#202630"
-        canvas=Image.new("RGBA",(390,155),bg)
+        canvas=Image.new("RGBA",(342,116),bg)
         text=text_image(f"{sec//60:02d}:{sec%60:02d}",color,self.font_family,self.font_weight,min(80,max(10,round(self.font_size*1.3))),self.outline_width,self.text_shadow,self.text_plate)
         length=max(20,round(self.progress_width*min(1,320/max(1,self.progress_width))))
         bar=progress_image(length,max(2,self.progress_thickness),percent/100,color,self.progress_vertical,self.progress_reverse,self.progress_rounded,self.progress_track,self.progress_ticks)
-        for image,opacity,maxsize,center in ((text,self.opacity,(350,104),(195,57)),(bar,self.progress_opacity,(320,46),(195,128))):
+        for image,opacity,maxsize,center in ((text,self.opacity,(310,76),(171,40)),(bar,self.progress_opacity,(300,32),(171,98))):
             image.thumbnail(maxsize,Image.Resampling.LANCZOS)
             image.putalpha(image.getchannel("A").point(lambda a:round(a*opacity)))
             canvas.alpha_composite(image,(center[0]-image.width//2,center[1]-image.height//2))
@@ -264,7 +264,7 @@ class PagesMixin:
         self.num_plays_entry.pack(side="right")
         self.num_plays_entry.bind("<FocusOut>",lambda e:self.update_num_plays())
         self.num_plays_entry.bind("<Return>",lambda e:self.update_num_plays())
-        self.signal_label=ttk.Label(s,text=os.path.basename(self.signal_file),wraplength=400)
+        self.signal_label=ttk.Label(s,text=os.path.basename(self.signal_file),wraplength=340)
         self.signal_label.pack(anchor="w",pady=8)
         row=ttk.Frame(s);row.pack(fill="x")
         ttk.Button(row,text="Выбрать WAV",command=self.choose_signal).pack(side="left",padx=(0,5))
@@ -319,10 +319,10 @@ class PagesMixin:
         for title,win in (("Цифры",self.timer_window),("Полоска",self.progress_window)):
             current=windows.monitor_index(win.x,win.y,win.width,win.height,areas)
             row=self.row(self.screen_rows,title)
-            monitor=ttk.Combobox(row,values=labels,state="readonly",width=24)
+            monitor=ttk.Combobox(row,values=labels,state="readonly",width=20)
             monitor.current(current);monitor.pack(side="right")
             row=self.row(self.screen_rows,"Положение")
-            anchor=ttk.Combobox(row,values=("Текущее положение","Центр","Сверху","Снизу","Слева","Справа"),state="readonly",width=24)
+            anchor=ttk.Combobox(row,values=("Текущее положение","Центр","Сверху","Снизу","Слева","Справа"),state="readonly",width=20)
             anchor.current(0);anchor.pack(side="right")
             rows.append((win,monitor,anchor,current))
         def apply():
@@ -410,6 +410,6 @@ class PagesMixin:
         s=self.section(page,"TransparentTimer")
         for text in (f"Версия {self.version}","Разработчик: Костенко Д.М.","Контроль регламента совещаний"):
             ttk.Label(s,text=text).pack(anchor="w",pady=4)
-        ttk.Label(s,text=os.path.dirname(self.settings_path),wraplength=400,bootstyle="secondary").pack(anchor="w",pady=6)
+        ttk.Label(s,text=os.path.dirname(self.settings_path),wraplength=340,bootstyle="secondary").pack(anchor="w",pady=6)
         ttk.Button(s,text="Папка настроек",command=lambda:os.startfile(os.path.dirname(self.settings_path))).pack(anchor="w",pady=5)
         ttk.Button(s,text="Репозиторий GitHub",command=lambda:os.startfile("https://github.com/kostenkodm/countdown_timer")).pack(anchor="w",pady=5)
