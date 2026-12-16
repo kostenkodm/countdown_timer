@@ -5,8 +5,8 @@ import tkinter as tk
 from tkinter import ttk as native, font as tkfont
 from PIL import Image, ImageDraw, ImageTk
 
-LIGHT = dict(bg="#F5F7FA", surface="#FFFFFF", fg="#192433", muted="#4B5A6B",
-    border="#C7D0DA", hover="#E8EEF4", pressed="#DCE5EE", disabled="#E4E9EE",
+LIGHT = dict(bg="#F6F7F9", surface="#FFFFFF", fg="#202A36", muted="#526174",
+    border="#D1D8E0", hover="#EAF0F3", pressed="#DDE7E6", disabled="#E4E9EE",
     disabled_fg="#526171", accent="#176A47", accent_hover="#125C3D",
     accent_pressed="#0E4E34", accent_fg="#FFFFFF", danger="#B42332",
     warning="#815600", critical="#9C4300", focus="#2367B2", success="#176A47")
@@ -73,10 +73,11 @@ class Style(native.Style):
 
     def _bitmap(self, fill, border):
         scale = 3
-        image = Image.new("RGBA", (30*scale,30*scale))
-        ImageDraw.Draw(image).rounded_rectangle((1,1,30*scale-2,30*scale-2),
-            radius=8*scale, fill=fill, outline=border, width=scale)
-        photo = ImageTk.PhotoImage(image.resize((30,30),Image.Resampling.LANCZOS),master=self.root)
+        size = 18
+        image = Image.new("RGBA", (size*scale,size*scale))
+        ImageDraw.Draw(image).rounded_rectangle((1,1,size*scale-2,size*scale-2),
+            radius=5*scale, fill=fill, outline=border, width=scale)
+        photo = ImageTk.PhotoImage(image.resize((size,size),Image.Resampling.LANCZOS),master=self.root)
         self.images.append(photo)
         return photo
 
@@ -86,12 +87,12 @@ class Style(native.Style):
             (hover,border),(fill,p["focus"]))]
         element = name + "." + style + ".rounded"
         self.element_create(element,"image",images[0],("disabled",images[1]),
-            ("pressed",images[2]),("active",images[3]),("focus",images[4]),
-            border=(10,10,10,10),sticky="nsew")
+            ("pressed",images[2]),("focus",images[4]),("active",images[3]),
+            border=(6,6,6,6),padding=0,sticky="nsew")
         self.layout(style, [(element,{"sticky":"nsew","children":[
             ("Button.padding",{"sticky":"nsew","children":[("Button.label",{"sticky":"nsew"})]})]})])
         self.configure(style, font=("Segoe UI",10), foreground=fg, background=p["bg"],
-                       padding=(9,4), anchor="center", relief="flat", borderwidth=0)
+                       padding=(9,5), anchor="center", relief="flat", borderwidth=0)
         self.map(style, foreground=[("disabled",p["disabled_fg"]),("!disabled",fg)],
                  background=[("!disabled",p["bg"])])
 
@@ -109,14 +110,22 @@ class Style(native.Style):
         self.configure("Header.TLabel",font=("Segoe UI",12,"bold"),foreground=p["fg"],background=p["bg"])
         self.configure("Card.TFrame",background=p["surface"])
         self.configure("Card.TLabel",background=p["surface"],foreground=p["fg"])
+        for role in ("muted","success","warning","critical","danger"):
+            self.configure("Card."+role.capitalize()+".TLabel",background=p["surface"],foreground=p[role])
         self._rounded("TButton",name,p["surface"],p["hover"],p["pressed"],p["border"],p["fg"],p)
         self._rounded("Secondary.TButton",name,p["surface"],p["hover"],p["pressed"],p["border"],p["fg"],p)
         self._rounded("Success.TButton",name,p["accent"],p["accent_hover"],p["accent_pressed"],p["accent"],p["accent_fg"],p)
         self._rounded("Danger.TButton",name,p["surface"],p["hover"],p["pressed"],p["border"],p["danger"],p)
         self._rounded("Nav.TButton",name,p["surface"],p["hover"],p["pressed"],p["surface"],p["fg"],p)
-        self._rounded("Selected.Nav.TButton",name,p["pressed"],p["hover"],p["pressed"],p["border"],p["fg"],p)
-        self.configure("Nav.TButton",anchor="w",padding=(8,5))
-        self.configure("Selected.Nav.TButton",anchor="w",padding=(8,5),font=("Segoe UI",10,"bold"))
+        self._rounded("Selected.Nav.TButton",name,p["pressed"],p["hover"],p["pressed"],p["pressed"],p["success"],p)
+        self.configure("Nav.TButton",anchor="w",padding=(9,5))
+        self.configure("Selected.Nav.TButton",anchor="w",padding=(9,5),font=("Segoe UI",10,"bold"))
+        self._rounded("Toolbar.TButton",name,p["bg"],p["hover"],p["pressed"],p["bg"],p["fg"],p)
+        self.configure("Toolbar.TButton",padding=(7,3))
+        self._rounded("Preset.TButton",name,p["bg"],p["hover"],p["pressed"],p["border"],p["fg"],p)
+        self.configure("Preset.TButton",padding=(6,4))
+        self._rounded("Start.TButton",name,p["accent"],p["accent_hover"],p["accent_pressed"],p["accent"],p["accent_fg"],p)
+        self.configure("Start.TButton",font=("Segoe UI",10,"bold"),padding=(9,7))
         for style in ("TEntry","TCombobox","TSpinbox"):
             self.configure(style,foreground=p["fg"],fieldbackground=p["surface"],background=p["surface"],
                 bordercolor=p["border"],lightcolor=p["surface"],darkcolor=p["surface"],
@@ -125,6 +134,10 @@ class Style(native.Style):
                 fieldbackground=[("disabled",p["disabled"]),("readonly",p["surface"])],
                 bordercolor=[("focus",p["focus"]),("!focus",p["border"])],
                 background=[("active",p["hover"]),("readonly",p["surface"])])
+        self.configure("Timer.TEntry",fieldbackground=p["surface"],foreground=p["fg"],
+            bordercolor=p["surface"],lightcolor=p["surface"],darkcolor=p["surface"],
+            insertcolor=p["fg"],padding=0)
+        self.map("Timer.TEntry",bordercolor=[("focus",p["focus"]),("!focus",p["surface"])])
         self.configure("TCheckbutton",background=p["bg"],foreground=p["fg"],padding=(2,2),
             indicatorcolor=p["surface"],indicatormargin=(2,2,5,2))
         self.map("TCheckbutton",foreground=[("disabled",p["disabled_fg"])],
@@ -136,9 +149,9 @@ class Style(native.Style):
                  foreground=[("selected",p["fg"]),("!selected",p["muted"])])
         self.configure("TLabelframe",background=p["bg"],bordercolor=p["border"])
         self.configure("TLabelframe.Label",background=p["bg"],foreground=p["fg"])
-        self.configure("Horizontal.TProgressbar",background=p["accent"],troughcolor=p["disabled"])
+        self.configure("Horizontal.TProgressbar",background=p["accent"],troughcolor=p["disabled"],borderwidth=0,thickness=6)
         for role in ("warning","critical","danger"):
-            self.configure(role.capitalize()+".Horizontal.TProgressbar",background=p[role],troughcolor=p["disabled"])
+            self.configure(role.capitalize()+".Horizontal.TProgressbar",background=p[role],troughcolor=p["disabled"],borderwidth=0,thickness=6)
         self.configure("Horizontal.TScale",background=p["bg"],troughcolor=p["disabled"])
         self.configure("TSeparator",background=p["border"])
         self.root.option_add("*TCombobox*Listbox.background",p["surface"])
@@ -162,7 +175,7 @@ class Toplevel(tk.Toplevel):
 
 def _button_style(bootstyle, style):
     role = str(bootstyle or style or "").lower()
-    if "nav.tbutton" in role:
+    if style and not bootstyle:
         return style
     if "success" in role or "primary" in role:
         return "Success.TButton"
@@ -218,3 +231,4 @@ Frame, Entry, Combobox = native.Frame, native.Entry, native.Combobox
 Checkbutton, Spinbox, Scale = native.Checkbutton, native.Spinbox, native.Scale
 Scrollbar = native.Scrollbar
 Notebook, Labelframe, Progressbar, Separator = native.Notebook, native.Labelframe, native.Progressbar, native.Separator
+
