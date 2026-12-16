@@ -37,11 +37,33 @@ class GuiTests(unittest.TestCase):
                     self.assertLessEqual(app.page_host.winfo_reqheight(), app.page_canvas.winfo_height())
                     self.assertFalse(app.page_scroll.winfo_ismapped())
                     self.assertLessEqual(app.start_button.winfo_height(), 40)
+                    def assert_grid():
+                        root.update_idletasks()
+                        quick = app.quick_time_buttons
+                        adjust = app.adjust_buttons
+                        self.assertEqual(len(adjust),4)
+                        self.assertLessEqual(max(w.winfo_width() for w in quick)-min(w.winfo_width() for w in quick),1)
+                        for upper,lower in zip(quick,adjust):
+                            self.assertEqual((upper.winfo_x(),upper.winfo_width()),
+                                             (lower.winfo_x(),lower.winfo_width()))
+                        for upper,lower in ((app.start_button,app.edit_button),(app.stop_button,app.hide_window_button)):
+                            self.assertEqual((upper.winfo_x(),upper.winfo_width()),
+                                             (lower.winfo_x(),lower.winfo_width()))
+                        self.assertEqual(app.start_button.winfo_height(),app.stop_button.winfo_height())
+                        self.assertEqual(app.start_button.winfo_x(),quick[0].winfo_x())
+                        self.assertEqual(app.stop_button.winfo_x(),quick[2].winfo_x())
+                        self.assertEqual(app.stop_button.winfo_x()+app.stop_button.winfo_width(),
+                                         quick[-1].winfo_x()+quick[-1].winfo_width())
+                    assert_grid()
+                    app.set_quick_duration(5)
+                    app.adjust_buttons[0].invoke()
+                    self.assertEqual(app.minutes_entry.get(),"04")
                     original_width = root.winfo_width()
                     app.menu_button.invoke()
                     root.update()
                     self.assertTrue(app.sidebar.winfo_ismapped())
                     self.assertTrue(app.sidebar_open)
+                    assert_grid()
                     self.assertGreaterEqual(root.winfo_width(), 640)
                     self.assertTrue(app.nav_buttons["about"].winfo_ismapped())
                     self.assertLessEqual(app.nav_buttons["about"].winfo_y() + app.nav_buttons["about"].winfo_height(),

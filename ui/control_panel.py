@@ -9,22 +9,25 @@ class ControlPanelMixin(PagesMixin):
         """Создаёт главное окно с современной темой и уменьшенными вертикальными отступами."""
         self.build_navigation()
         main_frame = self.pages["timer"]
-        main_frame.columnconfigure(0, weight=1)
-        # Compact mode selector, followed by a unified editable timer card.
-        mode_row = ttk.Frame(main_frame)
-        mode_row.pack(fill="x", pady=(0, 7))
+        # One grid for every control row; each cell has the same 3 px gutters.
+        for column in range(4):
+            main_frame.columnconfigure(column, weight=1, uniform="timer")
+        def place(widget, row, column=0, span=1, bottom=6, sticky="nsew"):
+            widget.grid(row=row, column=column, columnspan=span,
+                        padx=3, pady=(0,bottom), sticky=sticky)
+        # Mode selection shares the same grid as the remaining controls.
         self.mode_var = tk.StringVar(value=self.mode)
-        self.mode_combo = ttk.Combobox(mode_row, textvariable=self.mode_var,
+        self.mode_combo = ttk.Combobox(main_frame, textvariable=self.mode_var,
             values=("Обратный отсчёт", "Секундомер", "Часы", "До заданного времени", "Последовательность"),
             state="readonly", width=23)
-        self.mode_combo.pack(side="left", fill="x", expand=True)
+        place(self.mode_combo, 0, span=3, bottom=7)
         self.mode_combo.bind("<<ComboboxSelected>>", self.on_mode_change)
-        mode_button = ttk.Button(mode_row,text="…",width=3,command=self.configure_mode)
-        mode_button.pack(side="right",padx=(6,0))
+        mode_button = ttk.Button(main_frame,text="Режим…",command=self.configure_mode,style="Preset.TButton")
+        place(mode_button, 0, 3, bottom=7)
         self.mode_tooltip = ToolTip(mode_button,"Настроить текущий режим")
 
         card = ttk.Frame(main_frame,style="Card.TFrame",padding=(12,7))
-        card.pack(fill="x",pady=(0,8))
+        place(card, 1, span=4, bottom=8)
         face = ttk.Frame(card,style="Card.TFrame")
         face.pack(fill="x")
         face.columnconfigure(0,weight=1)
@@ -63,51 +66,43 @@ class ControlPanelMixin(PagesMixin):
         self.panel_progress = ttk.Progressbar(card,maximum=100,value=100,mode="determinate")
         self.panel_progress.pack(fill="x")
 
-        quick_time = ttk.Frame(main_frame)
-        quick_time.pack(fill="x", pady=(0,6))
         self.quick_time_buttons = []
-        for index, minutes in enumerate((1, 3, 5, 10)):
-            quick_time.columnconfigure(index, weight=1)
-            button = ttk.Button(quick_time, text=f"{minutes} мин",
+        for column, minutes in enumerate((1, 3, 5, 10)):
+            button = ttk.Button(main_frame, text=f"{minutes} мин",
                 command=lambda m=minutes: self.set_quick_duration(m), style="Preset.TButton")
-            button.grid(row=0, column=index, sticky="ew", padx=(0 if index == 0 else 2,0 if index == 3 else 2))
+            place(button, 2, column)
             self.quick_time_buttons.append(button)
 
-        action_row = ttk.Frame(main_frame)
-        action_row.pack(fill="x", pady=(0,5))
-        action_row.columnconfigure((0,1), weight=1, uniform="action")
-        self.start_button = ttk.Button(action_row, text="Старт", command=self.start_timer, style="Start.TButton")
-        self.start_button.grid(row=0,column=0,sticky="ew",padx=(0,3))
-        ttk.Button(action_row, text="Стоп", command=self.stop_timer, bootstyle="secondary-outline").grid(row=0,column=1,sticky="ew",padx=(3,0))
+        self.start_button = ttk.Button(main_frame, text="Старт", command=self.start_timer, style="Start.TButton")
+        self.stop_button = ttk.Button(main_frame, text="Стоп", command=self.stop_timer, bootstyle="secondary-outline")
+        place(self.start_button, 3, span=2)
+        place(self.stop_button, 3, 2, span=2)
 
-        adjust_row = ttk.Frame(main_frame)
-        adjust_row.pack(fill="x", pady=(0,7))
-        for col, (label, delta) in enumerate((("−30 сек",-30),("+30 сек",30),("+1 мин",60))):
-            adjust_row.columnconfigure(col, weight=1)
-            ttk.Button(adjust_row,text=label,command=lambda d=delta:self.adjust_time(d),
-                       style="Preset.TButton").grid(row=0,column=col,sticky="ew",padx=(0 if col == 0 else 2,0 if col == 2 else 2))
+        self.adjust_buttons = []
+        for column, (label, delta) in enumerate((("−1 мин",-60),("−30 сек",-30),("+30 сек",30),("+1 мин",60))):
+            button = ttk.Button(main_frame,text=label,command=lambda d=delta:self.adjust_time(d),style="Preset.TButton")
+            place(button, 4, column)
+            self.adjust_buttons.append(button)
 
-        ttk.Separator(main_frame).pack(fill="x", pady=(0,4))
+        place(ttk.Separator(main_frame), 5, span=4, bottom=4, sticky="ew")
         self.output_status = ttk.Label(main_frame,text="Таймер и полоска",bootstyle="secondary")
-        self.output_status.pack(anchor="w",pady=(0,1))
+        place(self.output_status, 6, span=4, bottom=2, sticky="w")
         # Independent output controls; hiding the panel never changes either overlay.
-        bottom_frame = ttk.Frame(main_frame)
-        bottom_frame.pack(fill="x")
         self.clock_var = tk.BooleanVar(value=self.show_clock)
         self.hide_timer_var = tk.BooleanVar(value=self.hide_timer)
         self.progress_var = tk.BooleanVar(value=self.show_progress)
-        ttk.Checkbutton(bottom_frame, text="Часы", variable=self.clock_var,
-                        command=self.toggle_clock_mode).pack(side="left",padx=(0,8))
-        ttk.Checkbutton(bottom_frame, text="Полоска", variable=self.progress_var,
-                        command=self.toggle_progress_bar).pack(side="left",padx=4)
-        ttk.Checkbutton(bottom_frame, text="Скрывать в покое", variable=self.hide_timer_var,
-                        command=self.toggle_timer_visibility).pack(side="left",padx=4)
-        layout_row = ttk.Frame(main_frame)
-        layout_row.pack(fill="x", pady=(4,0))
-        self.edit_button = ttk.Button(layout_row,text="Размещение",command=self.toggle_edit_overlays,bootstyle="secondary-outline")
-        self.edit_button.pack(side="left",fill="x",expand=True,padx=(0,3))
-        hide_button = ttk.Button(layout_row,text="Скрыть окно",command=self.hide_panel,bootstyle="secondary-outline")
-        hide_button.pack(side="right",fill="x",expand=True,padx=(3,0))
+        for column, span, label, var, command in (
+            (0,1,"Часы",self.clock_var,self.toggle_clock_mode),
+            (1,1,"Полоска",self.progress_var,self.toggle_progress_bar),
+            (2,2,"Скрывать в покое",self.hide_timer_var,self.toggle_timer_visibility),
+        ):
+            place(ttk.Checkbutton(main_frame,text=label,variable=var,command=command),
+                  7,column,span,bottom=4,sticky="w")
+        self.edit_button = ttk.Button(main_frame,text="Размещение",command=self.toggle_edit_overlays,bootstyle="secondary-outline")
+        place(self.edit_button, 8, span=2,bottom=0)
+        hide_button = ttk.Button(main_frame,text="Скрыть окно",command=self.hide_panel,bootstyle="secondary-outline")
+        self.hide_window_button = hide_button
+        place(hide_button, 8, 2, span=2,bottom=0)
         self.hide_window_tooltip = ToolTip(hide_button, text="Скрыть панель управления в системный трей. Таймер и полоска останутся на своих экранах. Для возврата нажмите на значок таймера в трее.", wraplength=300)
         self.build_settings_pages()
         self.navigate("timer")
