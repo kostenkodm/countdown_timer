@@ -11,26 +11,35 @@ from ui import design as ttk
 class PagesMixin:
     def build_navigation(self):
         self.root.resizable(True,True)
-        self.root.minsize(620,460)
-        self.root.geometry(f"640x{min(520,max(460,self.root.winfo_screenheight()-100))}")
+        self.sidebar_open = False
+        self.collapsed_width = 470
+        self.expanded_width = 640
+        self.root.minsize(self.collapsed_width,400)
+        self.root.geometry(f"{self.collapsed_width}x{min(440,max(400,self.root.winfo_screenheight()-100))}")
         shell = ttk.Frame(self.root)
-        shell.pack(fill="both",expand=True,padx=8,pady=(4,0))
+        shell.pack(fill="both",expand=True,padx=12,pady=(0,10))
+        shell.columnconfigure(1,weight=1)
+        shell.rowconfigure(0,weight=1)
         self.sidebar = ttk.Frame(shell,style="Sidebar.TFrame",padding=4)
-        self.sidebar.pack(side="left",fill="y",padx=(0,6))
+        self.sidebar.grid(row=0,column=0,sticky="ns",padx=(0,10))
+        self.sidebar.grid_remove()
         right = ttk.Frame(shell)
-        right.pack(side="left",fill="both",expand=True)
+        right.grid(row=0,column=1,sticky="nsew")
+        right.columnconfigure(0,weight=1)
+        right.rowconfigure(0,weight=1)
         self.page_canvas = tk.Canvas(right,highlightthickness=0,borderwidth=0,
                                      background=self.style.palette["bg"])
-        scroll = ttk.Scrollbar(right,orient="vertical",command=self.page_canvas.yview)
-        scroll.pack(side="right",fill="y")
-        self.page_canvas.configure(yscrollcommand=scroll.set)
-        self.page_canvas.pack(side="left",fill="both",expand=True)
-        self.page_host = ttk.Frame(self.page_canvas,padding=(3,0,6,6))
+        self.page_scroll = ttk.Scrollbar(right,orient="vertical",command=self.page_canvas.yview)
+        self.page_scroll.grid(row=0,column=1,sticky="ns",padx=(4,0))
+        self.page_scroll.grid_remove()
+        self.page_canvas.configure(yscrollcommand=self._set_page_scroll)
+        self.page_canvas.grid(row=0,column=0,sticky="nsew")
+        self.page_host = ttk.Frame(self.page_canvas,padding=(1,0,1,2))
         self.page_item = self.page_canvas.create_window(0,0,anchor="nw",window=self.page_host)
         self.page_canvas.bind("<Configure>",lambda e:self.page_canvas.itemconfigure(self.page_item,width=e.width))
         self.page_host.bind("<Configure>",lambda e:self.page_canvas.configure(scrollregion=self.page_canvas.bbox("all")))
         self.root.bind("<MouseWheel>",self._page_wheel,add="+")
-        self.pages,self.nav_buttons = {},{}
+        self.pages,self.nav_buttons,self.page_titles = {},{},{}
         self.active_page = None
         self.control_vars = {}
         self.control_labels = {}
@@ -40,12 +49,41 @@ class PagesMixin:
                           ("appearance","Внешний вид"),("sound","Звук"),
                           ("screens","Экраны"),("keys","Горячие клавиши"),
                           ("presets","Пресеты"),("updates","Обновления"),("about","О программе")):
-            page = ttk.Frame(self.page_host,padding=(4,3))
+            page = ttk.Frame(self.page_host,padding=(2,2))
             self.pages[key] = page
-            button = ttk.Button(self.sidebar,text=title,style="Nav.TButton",command=lambda k=key:self.navigate(k),width=15)
+            self.page_titles[key] = title
+            button = ttk.Button(self.sidebar,text=title,style="Nav.TButton",
+                               command=lambda k=key:self.navigate(k),width=16)
             button.pack(fill="x",pady=1)
             self.nav_buttons[key] = button
-        ttk.Label(self.root,text=f"TransparentTimer {self.version}",bootstyle="secondary",padding=(10,3)).pack(fill="x",side="bottom")
+
+    def _set_page_scroll(self,first,last):
+        self.page_scroll.set(first,last)
+        # Hide the track entirely on short pages, not just its thumb.
+        if float(first)<=0.0001 and float(last)>=0.9999:
+            self.page_scroll.grid_remove()
+        else:
+            self.page_scroll.grid()
+
+    def toggle_sidebar(self):
+        width,height = self.root.winfo_width(),self.root.winfo_height()
+        self.sidebar_open = not self.sidebar_open
+        if self.sidebar_open:
+            self.sidebar.grid()
+            self.menu_button.configure(text="‹")
+            self.root.minsize(self.expanded_width,400)
+            self._width_before_menu = width
+            self._menu_auto_width = max(width,self.expanded_width)
+            if width < self.expanded_width:
+                self.root.geometry(f"{self._menu_auto_width}x{height}")
+        else:
+            self.sidebar.grid_remove()
+            self.menu_button.configure(text="☰")
+            self.root.minsize(self.collapsed_width,400)
+            # Restore the compact width only if the opening enlarged the window
+            # and the user has not manually resized it in the meantime.
+            if width == self._menu_auto_width and self._width_before_menu < width:
+                self.root.geometry(f"{self._width_before_menu}x{height}")
 
     def _page_wheel(self,event):
         # Comboboxes, entries and sliders retain their own scrolling behavior.
@@ -56,6 +94,7 @@ class PagesMixin:
         if self.active_page is not None:
             self.pages[self.active_page].pack_forget()
         self.active_page = key
+        self.title_label.configure(text=self.page_titles[key])
         self.pages[key].pack(fill="both",expand=True)
         for name,button in self.nav_buttons.items():
             button.configure(style="Selected.Nav.TButton" if name==key else "Nav.TButton")
@@ -68,7 +107,6 @@ class PagesMixin:
         self.refresh_preview()
 
     def page_heading(self,parent,title,detail):
-        ttk.Label(parent,text=title,style="Page.TLabel").pack(anchor="w",pady=(0,2))
         ttk.Label(parent,text=detail,bootstyle="secondary",wraplength=360).pack(anchor="w",pady=(0,7))
 
     def section(self,parent,title):
@@ -413,3 +451,4 @@ class PagesMixin:
         ttk.Label(s,text=os.path.dirname(self.settings_path),wraplength=340,bootstyle="secondary").pack(anchor="w",pady=6)
         ttk.Button(s,text="Папка настроек",command=lambda:os.startfile(os.path.dirname(self.settings_path))).pack(anchor="w",pady=5)
         ttk.Button(s,text="Репозиторий GitHub",command=lambda:os.startfile("https://github.com/kostenkodm/countdown_timer")).pack(anchor="w",pady=5)
+
